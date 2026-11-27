@@ -1,13 +1,10 @@
 /**
- * Core domain types for Digital Heroes (Part 1: Foundation & Product Catalogue).
- * Designed cleanly in a shared module so future API/mobile consumers (PRD §14)
- * can reuse the exact same data contracts.
+ * Core domain types for Digital Heroes (Parts 1–5).
+ * Shared cleanly across UI, Server APIs, and future mobile clients (PRD §14).
  */
 
 export type UserRole = "visitor" | "customer" | "admin";
-
 export type AuthenticatedRole = Exclude<UserRole, "visitor">;
-
 export type AccountStatus = "active" | "suspended" | "pending";
 
 export type DivisionSlug =
@@ -18,9 +15,16 @@ export type DivisionSlug =
   | "trophies"
   | "laser-cut-work";
 
-/**
- * Corporate / multi-account ordering entity (PRD §14 extensibility).
- */
+export type Orientation = "portrait" | "landscape" | "square";
+
+export type PipelineStage =
+  | "QUOTE"
+  | "ORDER"
+  | "ARTWORK"
+  | "PROOF"
+  | "PRODUCTION"
+  | "COMPLETED";
+
 export interface Organization {
   id: string;
   name: string;
@@ -30,9 +34,6 @@ export interface Organization {
   createdAt: string;
 }
 
-/**
- * Application profile linked 1:1 to Supabase auth.users (PRD §03, §09, §10).
- */
 export interface Profile {
   id: string;
   email: string;
@@ -45,9 +46,6 @@ export interface Profile {
   updatedAt: string;
 }
 
-/**
- * One of the 6 core print divisions (PRD §01, §04).
- */
 export interface Division {
   id: string;
   name: string;
@@ -58,10 +56,6 @@ export interface Division {
   isActive: boolean;
 }
 
-/**
- * Parameter bounds defining dynamic sizing & orientation options (PRD §04)
- * so one product models many variants without creating per-size SKUs.
- */
 export interface ProductParameterSchema {
   minWidthMm: number;
   maxWidthMm: number;
@@ -69,16 +63,13 @@ export interface ProductParameterSchema {
   maxHeightMm: number;
   defaultWidthMm: number;
   defaultHeightMm: number;
-  allowedOrientations: Array<"portrait" | "landscape" | "square">;
+  allowedOrientations: Orientation[];
   minQuantity: number;
   supportsCsvVariableData: boolean;
   defaultBleedMm: number;
   targetDpi: number;
 }
 
-/**
- * Parameter-driven product belonging to a print division (PRD §04).
- */
 export interface Product {
   id: string;
   divisionId: string;
@@ -89,9 +80,6 @@ export interface Product {
   isActive: boolean;
 }
 
-/**
- * Live work gallery item showcasing real print production by division (PRD §12).
- */
 export interface GalleryItem {
   id: string;
   divisionId: string;
@@ -100,4 +88,138 @@ export interface GalleryItem {
   specsSummary: string;
   imageUrl: string;
   sortOrder: number;
+}
+
+export interface ProductMaterial {
+  id: string;
+  productId: string;
+  name: string;
+  code: string;
+  finish: string;
+  costMultiplier: number;
+  thicknessLabel: string;
+  isActive: boolean;
+}
+
+export interface PrintAreaBounds {
+  xMm: number;
+  yMm: number;
+  widthMm: number;
+  heightMm: number;
+}
+
+export interface PlaceholderRule {
+  id: string;
+  key: string;
+  label: string;
+  type: "text" | "variable_text";
+  xMm: number;
+  yMm: number;
+  widthMm: number;
+  heightMm: number;
+  defaultText: string;
+  fontFamily: "sans" | "mono" | "display";
+  fontWeight: "normal" | "bold";
+  minFontSizePt: number;
+  maxFontSizePt: number;
+  shrinkToFit: boolean;
+  minTrackingEm: number;
+  maxTrackingEm: number;
+  colorHex: string;
+  align: "left" | "center" | "right";
+}
+
+export interface ProductTemplate {
+  id: string;
+  productId: string;
+  templateGroupId: string;
+  name: string;
+  orientation: Orientation;
+  trimWidthMm: number;
+  trimHeightMm: number;
+  bleedMm: number;
+  dpi: number;
+  printAreaBounds: PrintAreaBounds;
+  placeholders: PlaceholderRule[];
+}
+
+export interface PricingRule {
+  id: string;
+  productId: string;
+  baseSetupFee: number;
+  ratePerSqCm: number;
+  minUnitPrice: number;
+  vatRate: number;
+}
+
+export interface VolumeDiscountTier {
+  id: string;
+  productId: string;
+  minQuantity: number;
+  discountPercent: number;
+}
+
+export interface PriceBreakdown {
+  widthMm: number;
+  heightMm: number;
+  areaSqCm: number;
+  quantity: number;
+  materialMultiplier: number;
+  baseUnitPriceExVat: number;
+  discountPercent: number;
+  discountTierMinQty: number | null;
+  unitPriceExVatAfterDiscount: number;
+  subtotalExVat: number;
+  discountTotalExVat: number;
+  vatRate: number;
+  vatAmount: number;
+  totalIncVat: number;
+  unitPriceIncVat: number;
+}
+
+export interface CanvasElement {
+  id: string;
+  kind: "text" | "logo";
+  placeholderKey?: string;
+  text?: string;
+  fontFamily?: "sans" | "mono" | "display";
+  fontSizePt?: number;
+  fontWeight?: "normal" | "bold";
+  colorHex?: string;
+  align?: "left" | "center" | "right";
+  logoDataUrl?: string;
+  xMm: number;
+  yMm: number;
+  widthMm: number;
+  heightMm: number;
+  rotationDeg: number;
+  shrinkToFit?: boolean;
+  minFontSizePt?: number;
+  maxFontSizePt?: number;
+  minTrackingEm?: number;
+  maxTrackingEm?: number;
+}
+
+export interface DesignDocumentState {
+  mode: "designer" | "upload";
+  widthMm: number;
+  heightMm: number;
+  bleedMm: number;
+  dpi: number;
+  printAreaBounds: PrintAreaBounds;
+  backgroundColorHex: string;
+  elements: CanvasElement[];
+  uploadedArtwork?: {
+    fileName: string;
+    fileFormat: "pdf" | "svg" | "ai" | "png";
+    storagePath: string;
+    fileSizeBytes: number;
+  };
+  csvMerge?: {
+    fileName: string;
+    storagePath: string;
+    rowCount: number;
+    columnMapping: Record<string, string>;
+    sampleRows: Array<Record<string, string>>;
+  };
 }

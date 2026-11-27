@@ -2,10 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { z } from "zod";
 import { ArrowRight, Loader2, Lock, Mail, User } from "lucide-react";
-import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 const loginSchema = z.object({
   email: z.string().trim().email("Please enter a valid email address."),
@@ -33,7 +32,6 @@ function getSafeNextPath(rawNext: string | null): string | null {
 }
 
 export function AuthForm({ mode }: AuthFormProps) {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const isSignup = mode === "signup";
 
@@ -42,7 +40,6 @@ export function AuthForm({ mode }: AuthFormProps) {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
   const callbackError = searchParams.get("error");
   const initialBannerError =
@@ -55,7 +52,6 @@ export function AuthForm({ mode }: AuthFormProps) {
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMsg(null);
-    setNoticeMsg(null);
 
     const validation = isSignup
       ? signupSchema.safeParse({ fullName, email, password })
@@ -68,71 +64,34 @@ export function AuthForm({ mode }: AuthFormProps) {
 
     setSubmitting(true);
     try {
-      const supabase = createSupabaseBrowserClient();
-      const safeNext = getSafeNextPath(searchParams.get("next"));
-
-      if (isSignup) {
-        const redirectTo = `${window.location.origin}/auth/callback`;
-        const { data, error } = await supabase.auth.signUp({
-          email: validation.data.email,
-          password: validation.data.password,
-          options: {
-            emailRedirectTo: redirectTo,
-            data: {
-              full_name: isSignup
-                ? (validation.data as z.infer<typeof signupSchema>).fullName
-                : undefined,
-            },
-          },
-        });
-
-        if (error) {
-          setErrorMsg(error.message);
-          return;
-        }
-
-        if (!data.session) {
-          setNoticeMsg(
-            "Account created! Check your email inbox to confirm your address before signing in.",
-          );
-          return;
-        }
-
-        router.push(safeNext ?? "/dashboard");
-        router.refresh();
-        return;
-      }
-
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: validation.data.email,
-        password: validation.data.password,
+      const endpoint = isSignup ? "/api/auth/signup" : "/api/auth/login";
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(validation.data),
       });
 
-      if (error) {
-        setErrorMsg(error.message);
+      const payload = (await res.json()) as {
+        ok?: boolean;
+        destination?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !payload.ok) {
+        setErrorMsg(payload.error ?? "Authentication failed. Please try again.");
         return;
       }
 
-      let destination = safeNext ?? "/dashboard";
-      if (!safeNext && data.user) {
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("role")
-          .eq("id", data.user.id)
-          .single<{ role: "customer" | "admin" }>();
-
-        if (profile?.role === "admin") {
-          destination = "/admin";
-        }
-      }
-
-      router.push(destination);
-      router.refresh();
+      const safeNext = getSafeNextPath(searchParams.get("next"));
+      const destination = safeNext ?? payload.destination ?? "/dashboard";
+      // Full navigation ensures fresh server cookies are sent immediately to proxy & RSCs
+      window.location.assign(destination);
     } catch (err) {
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : "Authentication failed. Please try again.",
+          : "Network error during authentication. Please try again.",
       );
     } finally {
       setSubmitting(false);
@@ -163,15 +122,6 @@ export function AuthForm({ mode }: AuthFormProps) {
           className="mb-5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
         >
           {displayedError}
-        </div>
-      )}
-
-      {noticeMsg && (
-        <div
-          role="status"
-          className="mb-5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-900"
-        >
-          {noticeMsg}
         </div>
       )}
 
