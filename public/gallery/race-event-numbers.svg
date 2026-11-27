@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" fill="none">
+  <rect width="640" height="420" fill="#F3F1EC"/>
+  <rect x="96" y="48" width="448" height="310" rx="12" fill="#FFFFFF" stroke="#18181B" stroke-width="3"/>
+  <rect x="96" y="48" width="448" height="58" rx="10" fill="#18181B"/>
+  <text x="128" y="84" fill="#FAF9F5" font-family="system-ui, sans-serif" font-size="18" font-weight="700" letter-spacing="2">ALPINE TRAIL 50K</text>
+  <text x="512" y="84" text-anchor="end" fill="#E05A2B" font-family="monospace" font-size="14" font-weight="700">CSV MERGE</text>
+  <text x="320" y="238" text-anchor="middle" fill="#18181B" font-family="system-ui, sans-serif" font-size="112" font-weight="800" letter-spacing="-2">0428</text>
+  <circle cx="122" cy="74" r="6" fill="#F3F1EC"/>
+  <circle cx="518" cy="74" r="6" fill="#F3F1EC"/>
+  <circle cx="122" cy="332" r="6" fill="#D7D2C8"/>
+  <circle cx="518" cy="332" r="6" fill="#D7D2C8"/>
+  <text x="320" y="318" text-anchor="middle" fill="#52525B" font-family="monospace" font-size="13">WAVE A · AUTO-FIT TRACKING · TYVEK 300 DPI</text>
+  <text x="56" y="392" fill="#52525B" font-family="monospace" font-size="12">DIVISION 02 · RACE &amp; EVENT NUMBERS</text>
+</svg>

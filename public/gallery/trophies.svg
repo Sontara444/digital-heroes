@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" fill="none">
+  <rect width="640" height="420" fill="#F3F1EC"/>
+  <path d="M235 66 H405 L435 280 H205 Z" fill="#27272A" stroke="#71717A" stroke-width="3"/>
+  <rect x="180" y="280" width="280" height="58" rx="6" fill="#7C5333"/>
+  <text x="320" y="152" text-anchor="middle" fill="#E05A2B" font-family="monospace" font-size="15" font-weight="700" letter-spacing="3">1ST PLACE</text>
+  <text x="320" y="198" text-anchor="middle" fill="#FAF9F5" font-family="system-ui, sans-serif" font-size="28" font-weight="800">GRAVEL OPEN</text>
+  <text x="320" y="232" text-anchor="middle" fill="#D4D4D8" font-family="monospace" font-size="13">140 × 210 MM · SMOKED ACRYLIC</text>
+  <text x="56" y="392" fill="#52525B" font-family="monospace" font-size="12">DIVISION 05 · TROPHIES · UV PRINT + TIMBER BASE</text>
+</svg>

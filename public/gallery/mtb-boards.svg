@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" fill="none">
+  <rect width="640" height="420" fill="#F3F1EC"/>
+  <path d="M180 54 H460 L495 140 L440 356 H200 L145 140 Z" fill="#18181B" stroke="#E05A2B" stroke-width="4"/>
+  <rect x="215" y="72" width="44" height="12" rx="6" fill="#F3F1EC"/>
+  <rect x="381" y="72" width="44" height="12" rx="6" fill="#F3F1EC"/>
+  <text x="320" y="138" text-anchor="middle" fill="#E05A2B" font-family="monospace" font-size="14" font-weight="700" letter-spacing="2">RIDGECREST ENDURO</text>
+  <text x="320" y="246" text-anchor="middle" fill="#FAF9F5" font-family="system-ui, sans-serif" font-size="96" font-weight="800">117</text>
+  <rect x="210" y="280" width="220" height="36" rx="4" fill="#27272A"/>
+  <text x="320" y="303" text-anchor="middle" fill="#FAF9F5" font-family="monospace" font-size="14" font-weight="600">ELITE MEN · M. KOWALSKI</text>
+  <text x="56" y="392" fill="#52525B" font-family="monospace" font-size="12">DIVISION 03 · MTB BOARDS · 185 × 205 MM</text>
+</svg>
