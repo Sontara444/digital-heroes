@@ -11,7 +11,7 @@ import {
 import type { PipelineStage } from "@/types/domain";
 
 export default async function CustomerDashboardPage(props: {
-  searchParams: Promise<{ order?: string }>;
+  searchParams: Promise<{ order?: string; paid?: string }>;
 }) {
   // Enforce customer role before returning HTML so admins/visitors get true HTTP 307 redirects.
   const [{ profile, userId }, searchParams] = await Promise.all([
@@ -162,6 +162,7 @@ export default async function CustomerDashboardPage(props: {
           savedDesigns={savedDesigns}
           proofs={proofs}
           highlightedOrderNumber={searchParams.order}
+          justPaid={searchParams.paid === "1"}
         />
       </div>
     </main>

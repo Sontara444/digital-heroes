@@ -4,6 +4,7 @@ import {
   listPublishedGalleryItems,
 } from "@/lib/services/catalogue";
 import { GalleryGrid } from "@/components/catalogue/GalleryGrid";
+import { GallerySkeleton } from "@/components/ui/Skeleton";
 
 async function GalleryContent() {
   const [divisions, items] = await Promise.all([
@@ -27,11 +28,7 @@ export default function GalleryPage() {
       </div>
 
       <div className="mt-8">
-        <Suspense
-          fallback={
-            <div className="h-64 animate-pulse rounded-lg border border-gray-200 bg-gray-50" />
-          }
-        >
+        <Suspense fallback={<GallerySkeleton />}>
           <GalleryContent />
         </Suspense>
       </div>

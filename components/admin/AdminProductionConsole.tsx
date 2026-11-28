@@ -7,12 +7,15 @@ import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  Loader2,
   Lock,
   Search,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/domain/pricing";
 import type { PipelineStage } from "@/types/domain";
 import { Badge } from "@/components/ui/Badge";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { useToast } from "@/components/ui/ToastProvider";
 
 export interface AdminJobRecord {
   id: string;
@@ -67,12 +70,37 @@ const PIPELINE_STAGES: PipelineStage[] = [
   "COMPLETED",
 ];
 
+type AdminConfirmState =
+  | {
+      kind: "archive_order";
+      job: AdminJobRecord;
+      nextArchived: boolean;
+    }
+  | {
+      kind: "toggle_product";
+      product: AdminProductRecord;
+      nextActive: boolean;
+    }
+  | {
+      kind: "update_user";
+      user: AdminUserRecord;
+      patch: { role?: "customer" | "admin"; accountStatus?: AdminUserRecord["accountStatus"] };
+      title: string;
+      description: string;
+      tone: "warning" | "danger";
+    }
+  | null;
+
+const CONTROL_CLASS =
+  "rounded-md border border-gray-300 bg-white px-3 py-2 text-xs text-gray-900 outline-none transition focus:border-[#B85D3B] focus:ring-2 focus:ring-[#B85D3B]/15";
+
 export function AdminProductionConsole({
   jobs: initialJobs,
   users: initialUsers,
   products: initialProducts,
 }: AdminProductionConsoleProps) {
   const router = useRouter();
+  const toast = useToast();
   const [activeTab, setActiveTab] = useState<
     "pipeline" | "reports" | "users" | "products"
   >("pipeline");
@@ -97,7 +125,11 @@ export function AdminProductionConsole({
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [showArchived, setShowArchived] = useState(false);
-  const [busyMessage, setBusyMessage] = useState<string | null>(null);
+
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [busyProductId, setBusyProductId] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<AdminConfirmState>(null);
 
   const uniqueDivisions = useMemo(
     () => Array.from(new Set(jobs.map((j) => j.divisionName))).sort(),
@@ -158,111 +190,193 @@ export function AdminProductionConsole({
     };
   }, [jobs]);
 
-  async function updateJobStage(orderId: string, pipelineStage: PipelineStage) {
-    setBusyMessage("Updating status...");
+  async function updateJobStage(job: AdminJobRecord, pipelineStage: PipelineStage) {
+    setBusyOrderId(job.id);
     try {
-      const res = await fetch(`/api/admin/orders/${orderId}/stage`, {
+      const res = await fetch(`/api/admin/orders/${job.id}/stage`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pipelineStage }),
       });
-      if (res.ok) {
-        setJobs((prev) =>
-          prev.map((j) => (j.id === orderId ? { ...j, pipelineStage } : j)),
-        );
-        router.refresh();
+      if (!res.ok) {
+        const data = (await res.json()) as { error?: string };
+        toast.error("Stage update failed", data.error ?? "Could not update stage.");
+        return;
       }
+      setJobs((prev) =>
+        prev.map((j) => (j.id === job.id ? { ...j, pipelineStage } : j)),
+      );
+      toast.success(
+        `Order ${job.orderNumber} updated`,
+        `Pipeline moved to ${pipelineStage}.`,
+      );
+      router.refresh();
+    } catch {
+      toast.error("Network error", "Could not update order pipeline.");
     } finally {
-      setBusyMessage(null);
+      setBusyOrderId(null);
     }
   }
 
-  async function toggleArchive(orderId: string, isArchived: boolean) {
-    setBusyMessage(isArchived ? "Archiving..." : "Restoring...");
+  async function toggleArchive(job: AdminJobRecord, isArchived: boolean) {
+    setBusyOrderId(job.id);
     try {
-      const res = await fetch(`/api/admin/orders/${orderId}/stage`, {
+      const res = await fetch(`/api/admin/orders/${job.id}/stage`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isArchived }),
       });
-      if (res.ok) {
-        setJobs((prev) =>
-          prev.map((j) => (j.id === orderId ? { ...j, isArchived } : j)),
-        );
+      if (!res.ok) {
+        const data = (await res.json()) as { error?: string };
+        toast.error("Action failed", data.error ?? "Could not update archive status.");
+        return;
       }
+      setJobs((prev) =>
+        prev.map((j) => (j.id === job.id ? { ...j, isArchived } : j)),
+      );
+      setConfirmState(null);
+      toast.success(
+        isArchived
+          ? `Order ${job.orderNumber} archived`
+          : `Order ${job.orderNumber} restored`,
+      );
+    } catch {
+      toast.error("Network error", "Could not update archive state.");
     } finally {
-      setBusyMessage(null);
+      setBusyOrderId(null);
     }
   }
 
   async function updateUser(
-    userId: string,
+    user: AdminUserRecord,
     patch: { role?: "customer" | "admin"; accountStatus?: AdminUserRecord["accountStatus"] },
   ) {
-    setBusyMessage("Updating user...");
+    setBusyUserId(user.id);
     try {
       const res = await fetch("/api/admin/users", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, ...patch }),
+        body: JSON.stringify({ userId: user.id, ...patch }),
       });
-      if (res.ok) {
-        setUsers((prev) =>
-          prev.map((u) => (u.id === userId ? { ...u, ...patch } : u)),
-        );
+      if (!res.ok) {
+        const data = (await res.json()) as { error?: string };
+        toast.error("User update failed", data.error ?? "Could not update user.");
+        return;
       }
+      setUsers((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, ...patch } : u)),
+      );
+      setConfirmState(null);
+      toast.success("User updated", `${user.email} permissions updated.`);
+    } catch {
+      toast.error("Network error", "Could not update user right now.");
     } finally {
-      setBusyMessage(null);
+      setBusyUserId(null);
     }
   }
 
-  async function toggleProductActive(productId: string, isActive: boolean) {
-    setBusyMessage("Updating product...");
+  function requestUserPatch(
+    user: AdminUserRecord,
+    patch: { role?: "customer" | "admin"; accountStatus?: AdminUserRecord["accountStatus"] },
+  ) {
+    if (patch.role === "admin" && user.role !== "admin") {
+      setConfirmState({
+        kind: "update_user",
+        user,
+        patch,
+        title: `Grant Admin Access to ${user.email}?`,
+        description:
+          "Administrators can view all orders, download production files, and manage user accounts.",
+        tone: "warning",
+      });
+      return;
+    }
+
+    if (patch.accountStatus === "suspended" && user.accountStatus !== "suspended") {
+      setConfirmState({
+        kind: "update_user",
+        user,
+        patch,
+        title: `Suspend ${user.email}?`,
+        description:
+          "Suspended users cannot place orders or access active account tools until reactivated.",
+        tone: "danger",
+      });
+      return;
+    }
+
+    void updateUser(user, patch);
+  }
+
+  async function toggleProductActive(product: AdminProductRecord, isActive: boolean) {
+    setBusyProductId(product.id);
     try {
       const res = await fetch("/api/admin/products", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ productId, isActive }),
+        body: JSON.stringify({ productId: product.id, isActive }),
       });
-      if (res.ok) {
-        setProducts((prev) =>
-          prev.map((p) => (p.id === productId ? { ...p, isActive } : p)),
-        );
+      if (!res.ok) {
+        const data = (await res.json()) as { error?: string };
+        toast.error("Product update failed", data.error ?? "Could not update product.");
+        return;
       }
+      setProducts((prev) =>
+        prev.map((p) => (p.id === product.id ? { ...p, isActive } : p)),
+      );
+      setConfirmState(null);
+      toast.success(
+        isActive ? `${product.name} enabled` : `${product.name} disabled`,
+        isActive
+          ? "Product is now visible in the storefront."
+          : "Product is hidden from new customer configurations.",
+      );
+    } catch {
+      toast.error("Network error", "Could not update product visibility.");
     } finally {
-      setBusyMessage(null);
+      setBusyProductId(null);
     }
   }
 
-  async function saveProductPricing(productId: string) {
-    const draft = pricingDrafts[productId];
+  async function saveProductPricing(product: AdminProductRecord) {
+    const draft = pricingDrafts[product.id];
     if (!draft) return;
     const baseSetupFee = Number(draft.setup);
     const ratePerSqCm = Number(draft.rate);
     if (!Number.isFinite(baseSetupFee) || !Number.isFinite(ratePerSqCm) || ratePerSqCm <= 0) {
-      setBusyMessage("Setup fee must be >= 0 and area rate > 0.");
+      toast.warning(
+        "Invalid pricing values",
+        "Setup fee must be >= 0 and area rate must be > 0.",
+      );
       return;
     }
 
-    setBusyMessage("Saving pricing rule...");
+    setBusyProductId(product.id);
     try {
       const res = await fetch("/api/admin/products", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ productId, baseSetupFee, ratePerSqCm }),
+        body: JSON.stringify({ productId: product.id, baseSetupFee, ratePerSqCm }),
       });
-      if (res.ok) {
-        setProducts((prev) =>
-          prev.map((p) =>
-            p.id === productId ? { ...p, baseSetupFee, ratePerSqCm } : p,
-          ),
-        );
-        setBusyMessage("Pricing rule updated.");
+      if (!res.ok) {
+        const data = (await res.json()) as { error?: string };
+        toast.error("Pricing update failed", data.error ?? "Could not save rule.");
+        return;
       }
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.id === product.id ? { ...p, baseSetupFee, ratePerSqCm } : p,
+        ),
+      );
+      toast.success("Pricing rule updated", `${product.name} pricing saved.`);
     } catch {
-      setBusyMessage("Failed to update pricing rule.");
+      toast.error("Failed to update pricing rule.");
+    } finally {
+      setBusyProductId(null);
     }
   }
+
+  const isDialogBusy = Boolean(busyOrderId || busyUserId || busyProductId);
 
   return (
     <div className="space-y-6">
@@ -281,14 +395,16 @@ export function AdminProductionConsole({
                 setShowArchived(false);
                 setStageFilter(stageFilter === stage ? "ALL" : stage);
               }}
-              className={`rounded-lg border p-3.5 text-left transition-colors ${
+              className={`rounded-lg border p-3.5 text-left transition-all duration-150 ${
                 stageFilter === stage
-                  ? "border-[#B85D3B] bg-orange-50/40"
-                  : "border-gray-200 bg-white hover:bg-gray-50"
+                  ? "border-[#B85D3B] bg-orange-50/40 ring-1 ring-[#B85D3B]/30"
+                  : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50"
               }`}
             >
               <p className="text-xs font-medium text-gray-500">{stage}</p>
-              <p className="mt-1 text-2xl font-semibold text-gray-900">{count}</p>
+              <p className="mt-1 text-2xl font-semibold text-gray-900 tabular-nums">
+                {count}
+              </p>
             </button>
           );
         })}
@@ -309,9 +425,9 @@ export function AdminProductionConsole({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`rounded-md px-3.5 py-2 text-xs font-medium transition-colors ${
+              className={`rounded-md px-3.5 py-2 text-xs font-medium transition-all duration-150 ${
                 activeTab === tab.id
-                  ? "bg-gray-900 text-white"
+                  ? "bg-gray-900 text-white shadow-xs"
                   : "border border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
               }`}
             >
@@ -322,14 +438,12 @@ export function AdminProductionConsole({
 
         <a
           href="/api/admin/export/xero"
-          className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
+          className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3.5 py-2 text-xs font-medium text-gray-700 shadow-xs transition-colors hover:bg-gray-50"
         >
           <FileSpreadsheet className="h-3.5 w-3.5" />
           Export Xero CSV
         </a>
       </div>
-
-      {busyMessage && <p className="text-xs text-[#B85D3B]">{busyMessage}</p>}
 
       {activeTab === "pipeline" && (
         <div className="space-y-4">
@@ -341,13 +455,13 @@ export function AdminProductionConsole({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search order #, customer, product..."
-                className="w-full rounded-md border border-gray-300 bg-white py-2 pl-9 pr-3 text-xs text-gray-900"
+                className="w-full rounded-md border border-gray-300 bg-white py-2 pl-9 pr-3 text-xs text-gray-900 outline-none transition focus:border-[#B85D3B] focus:ring-2 focus:ring-[#B85D3B]/15"
               />
             </div>
             <select
               value={divisionFilter}
               onChange={(e) => setDivisionFilter(e.target.value)}
-              className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs text-gray-900"
+              className={CONTROL_CLASS}
             >
               <option value="ALL">All Divisions</option>
               {uniqueDivisions.map((div) => (
@@ -361,22 +475,22 @@ export function AdminProductionConsole({
               aria-label="Filter from date"
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
-              className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs text-gray-900"
+              className={CONTROL_CLASS}
             />
             <input
               type="date"
               aria-label="Filter to date"
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
-              className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs text-gray-900"
+              className={CONTROL_CLASS}
             />
             <button
               type="button"
               onClick={() => setShowArchived((v) => !v)}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium transition-colors ${
                 showArchived
                   ? "border-[#B85D3B] bg-orange-50 text-[#9E4E30]"
-                  : "border-gray-300 bg-white text-gray-700"
+                  : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
               }`}
             >
               <Archive className="h-3.5 w-3.5" />
@@ -390,78 +504,90 @@ export function AdminProductionConsole({
             </div>
           ) : (
             <div className="space-y-3">
-              {filteredJobs.map((job) => (
-                <div
-                  key={job.id}
-                  className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-gray-200 bg-white p-5"
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold text-gray-900">
-                        {job.orderNumber}
-                      </span>
-                      <Badge tone="accent">{job.divisionName}</Badge>
-                      {job.filesUnlocked ? (
-                        <Badge tone="success">
-                          <CheckCircle2 className="h-3 w-3" />
-                          Ready ({job.fileCount} files)
-                        </Badge>
-                      ) : (
-                        <Badge tone="warning">
-                          <Lock className="h-3 w-3" />
-                          Locked (Awaiting Proof)
-                        </Badge>
-                      )}
+              {filteredJobs.map((job) => {
+                const isBusy = busyOrderId === job.id;
+                return (
+                  <div
+                    key={job.id}
+                    className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-gray-200 bg-white p-5 transition-colors hover:border-gray-300"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-gray-900">
+                          {job.orderNumber}
+                        </span>
+                        <Badge tone="accent">{job.divisionName}</Badge>
+                        {job.filesUnlocked ? (
+                          <Badge tone="success">
+                            <CheckCircle2 className="h-3 w-3" />
+                            Ready ({job.fileCount} files)
+                          </Badge>
+                        ) : (
+                          <Badge tone="warning">
+                            <Lock className="h-3 w-3" />
+                            Locked (Awaiting Proof)
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-sm text-gray-800">
+                        {job.productName} · {job.quantity} units ·{" "}
+                        <span className="font-semibold">
+                          {formatCurrency(job.totalIncVat)}
+                        </span>
+                      </p>
+                      <p className="truncate text-xs text-gray-500">
+                        {job.customerName} ({job.customerEmail}) ·{" "}
+                        {job.createdAt.slice(0, 10)}
+                        {job.outputDirectory ? ` · ${job.outputDirectory}` : ""}
+                      </p>
                     </div>
-                    <p className="text-sm text-gray-800">
-                      {job.productName} · {job.quantity} units ·{" "}
-                      <span className="font-semibold">
-                        {formatCurrency(job.totalIncVat)}
-                      </span>
-                    </p>
-                    <p className="text-xs text-gray-500">
-                      {job.customerName} ({job.customerEmail}) ·{" "}
-                      {job.createdAt.slice(0, 10)}
-                      {job.outputDirectory ? ` · ${job.outputDirectory}` : ""}
-                    </p>
-                  </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      aria-label={`Stage for ${job.orderNumber}`}
-                      value={job.pipelineStage}
-                      onChange={(e) =>
-                        updateJobStage(job.id, e.target.value as PipelineStage)
-                      }
-                      className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-900"
-                    >
-                      {PIPELINE_STAGES.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-
-                    {job.filesUnlocked && (
-                      <a
-                        href={`/api/admin/orders/${job.id}/download`}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-[#B85D3B] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#9E4E30]"
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label={`Stage for ${job.orderNumber}`}
+                        value={job.pipelineStage}
+                        disabled={isBusy}
+                        onChange={(e) =>
+                          void updateJobStage(job, e.target.value as PipelineStage)
+                        }
+                        className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-900 outline-none transition focus:border-[#B85D3B] disabled:opacity-50"
                       >
-                        <Download className="h-3.5 w-3.5" />
-                        Download ZIP
-                      </a>
-                    )}
+                        {PIPELINE_STAGES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
 
-                    <button
-                      type="button"
-                      onClick={() => toggleArchive(job.id, !job.isArchived)}
-                      className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                    >
-                      {job.isArchived ? "Restore" : "Archive"}
-                    </button>
+                      {job.filesUnlocked && (
+                        <a
+                          href={`/api/admin/orders/${job.id}/download`}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-[#B85D3B] px-3.5 py-2 text-xs font-medium text-white shadow-xs transition-colors hover:bg-[#9E4E30]"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Download ZIP
+                        </a>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          setConfirmState({
+                            kind: "archive_order",
+                            job,
+                            nextArchived: !job.isArchived,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
+                      >
+                        {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        {job.isArchived ? "Restore" : "Archive"}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -472,25 +598,25 @@ export function AdminProductionConsole({
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-lg border border-gray-200 bg-white p-5">
               <p className="text-xs font-medium text-gray-500">Total Orders</p>
-              <p className="mt-2 text-2xl font-semibold text-gray-900">
+              <p className="mt-2 text-2xl font-semibold text-gray-900 tabular-nums">
                 {analytics.totalOrders}
               </p>
             </div>
             <div className="rounded-lg border border-gray-200 bg-white p-5">
               <p className="text-xs font-medium text-gray-500">Revenue (inc. VAT)</p>
-              <p className="mt-2 text-2xl font-semibold text-gray-900">
+              <p className="mt-2 text-2xl font-semibold text-gray-900 tabular-nums">
                 {formatCurrency(analytics.totalRevenueIncVat)}
               </p>
             </div>
             <div className="rounded-lg border border-gray-200 bg-white p-5">
               <p className="text-xs font-medium text-gray-500">Net Revenue (ex VAT)</p>
-              <p className="mt-2 text-2xl font-semibold text-gray-900">
+              <p className="mt-2 text-2xl font-semibold text-gray-900 tabular-nums">
                 {formatCurrency(analytics.totalRevenueExVat)}
               </p>
             </div>
             <div className="rounded-lg border border-gray-200 bg-white p-5">
               <p className="text-xs font-medium text-gray-500">Files Unlocked</p>
-              <p className="mt-2 text-2xl font-semibold text-[#B85D3B]">
+              <p className="mt-2 text-2xl font-semibold text-[#B85D3B] tabular-nums">
                 {analytics.unlockedCount} / {analytics.totalOrders}
               </p>
             </div>
@@ -507,7 +633,7 @@ export function AdminProductionConsole({
                   className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-200 bg-gray-50 p-3 text-xs"
                 >
                   <span className="font-semibold text-gray-900">{division}</span>
-                  <div className="flex gap-6 text-gray-600">
+                  <div className="flex flex-wrap gap-6 text-gray-600">
                     <span>{stats.orders} orders</span>
                     <span>{stats.units} units</span>
                     <span className="font-semibold text-gray-900">
@@ -527,52 +653,58 @@ export function AdminProductionConsole({
             Users ({users.length})
           </h3>
           <div className="mt-4 space-y-2">
-            {users.map((u) => (
-              <div
-                key={u.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-gray-200 bg-gray-50 p-3 text-xs"
-              >
-                <div>
-                  <p className="font-medium text-gray-900">
-                    {u.fullName ?? u.email}
-                  </p>
-                  <p className="text-gray-500">{u.email}</p>
+            {users.map((u) => {
+              const isBusy = busyUserId === u.id;
+              return (
+                <div
+                  key={u.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-gray-200 bg-gray-50 p-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium text-gray-900">
+                      {u.fullName ?? u.email}
+                    </p>
+                    <p className="truncate text-gray-500">{u.email}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-500" />}
+                    <Badge tone={u.role === "admin" ? "accent" : "neutral"}>
+                      {u.role}
+                    </Badge>
+                    <select
+                      aria-label={`Role for ${u.email}`}
+                      value={u.role}
+                      disabled={isBusy}
+                      onChange={(e) =>
+                        requestUserPatch(u, {
+                          role: e.target.value as "customer" | "admin",
+                        })
+                      }
+                      className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-xs text-gray-900 outline-none transition focus:border-[#B85D3B] disabled:opacity-50"
+                    >
+                      <option value="customer">customer</option>
+                      <option value="admin">admin</option>
+                    </select>
+                    <select
+                      aria-label={`Account status for ${u.email}`}
+                      value={u.accountStatus}
+                      disabled={isBusy}
+                      onChange={(e) =>
+                        requestUserPatch(u, {
+                          accountStatus: e.target
+                            .value as AdminUserRecord["accountStatus"],
+                        })
+                      }
+                      className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-xs text-gray-900 outline-none transition focus:border-[#B85D3B] disabled:opacity-50"
+                    >
+                      <option value="active">active</option>
+                      <option value="suspended">suspended</option>
+                      <option value="pending">pending</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone={u.role === "admin" ? "accent" : "neutral"}>
-                    {u.role}
-                  </Badge>
-                  <select
-                    aria-label={`Role for ${u.email}`}
-                    value={u.role}
-                    onChange={(e) =>
-                      updateUser(u.id, {
-                        role: e.target.value as "customer" | "admin",
-                      })
-                    }
-                    className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900"
-                  >
-                    <option value="customer">customer</option>
-                    <option value="admin">admin</option>
-                  </select>
-                  <select
-                    aria-label={`Account status for ${u.email}`}
-                    value={u.accountStatus}
-                    onChange={(e) =>
-                      updateUser(u.id, {
-                        accountStatus: e.target
-                          .value as AdminUserRecord["accountStatus"],
-                      })
-                    }
-                    className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900"
-                  >
-                    <option value="active">active</option>
-                    <option value="suspended">suspended</option>
-                    <option value="pending">pending</option>
-                  </select>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -588,6 +720,7 @@ export function AdminProductionConsole({
                 setup: String(prod.baseSetupFee),
                 rate: String(prod.ratePerSqCm),
               };
+              const isBusy = busyProductId === prod.id;
               return (
                 <div
                   key={prod.id}
@@ -615,7 +748,7 @@ export function AdminProductionConsole({
                             [prod.id]: { ...draft, setup: e.target.value },
                           }))
                         }
-                        className="w-20 rounded-md border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900"
+                        className="w-20 rounded-md border border-gray-300 bg-white px-2 py-1.5 text-xs text-gray-900 outline-none focus:border-[#B85D3B]"
                       />
                     </label>
                     <label className="flex items-center gap-1 text-gray-600">
@@ -631,23 +764,32 @@ export function AdminProductionConsole({
                             [prod.id]: { ...draft, rate: e.target.value },
                           }))
                         }
-                        className="w-24 rounded-md border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900"
+                        className="w-24 rounded-md border border-gray-300 bg-white px-2 py-1.5 text-xs text-gray-900 outline-none focus:border-[#B85D3B]"
                       />
                     </label>
                     <button
                       type="button"
-                      onClick={() => saveProductPricing(prod.id)}
-                      className="rounded-md bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800"
+                      disabled={isBusy}
+                      onClick={() => void saveProductPricing(prod)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-gray-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-gray-800 disabled:opacity-50"
                     >
+                      {isBusy && <Loader2 className="h-3 w-3 animate-spin" />}
                       Save Rule
                     </button>
                     <button
                       type="button"
-                      onClick={() => toggleProductActive(prod.id, !prod.isActive)}
-                      className={`rounded-md border px-3 py-1.5 text-xs font-medium ${
+                      disabled={isBusy}
+                      onClick={() =>
+                        setConfirmState({
+                          kind: "toggle_product",
+                          product: prod,
+                          nextActive: !prod.isActive,
+                        })
+                      }
+                      className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${
                         prod.isActive
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                          : "border-gray-300 bg-white text-gray-600"
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                          : "border-gray-300 bg-white text-gray-600 hover:bg-gray-50"
                       }`}
                     >
                       {prod.isActive ? "Active" : "Disabled"}
@@ -659,6 +801,94 @@ export function AdminProductionConsole({
           </div>
         </div>
       )}
+
+      {/* Admin Confirmation Dialogs */}
+      <ConfirmDialog
+        open={confirmState?.kind === "archive_order"}
+        title={
+          confirmState?.kind === "archive_order"
+            ? confirmState.nextArchived
+              ? `Archive Order ${confirmState.job.orderNumber}?`
+              : `Restore Order ${confirmState.job.orderNumber}?`
+            : ""
+        }
+        description={
+          confirmState?.kind === "archive_order"
+            ? confirmState.nextArchived
+              ? "Archived orders are moved out of the active queue. You can restore them anytime."
+              : "This returns the order to the active production queue."
+            : ""
+        }
+        confirmLabel={
+          confirmState?.kind === "archive_order" && confirmState.nextArchived
+            ? "Archive Order"
+            : "Restore Order"
+        }
+        tone={
+          confirmState?.kind === "archive_order" && confirmState.nextArchived
+            ? "warning"
+            : "primary"
+        }
+        busy={isDialogBusy}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={() => {
+          if (confirmState?.kind === "archive_order") {
+            void toggleArchive(confirmState.job, confirmState.nextArchived);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmState?.kind === "toggle_product"}
+        title={
+          confirmState?.kind === "toggle_product"
+            ? confirmState.nextActive
+              ? `Enable ${confirmState.product.name}?`
+              : `Disable ${confirmState.product.name}?`
+            : ""
+        }
+        description={
+          confirmState?.kind === "toggle_product"
+            ? confirmState.nextActive
+              ? "Customers will be able to configure and order this product again."
+              : "Customers will no longer see this product for new configurations."
+            : ""
+        }
+        confirmLabel={
+          confirmState?.kind === "toggle_product" && confirmState.nextActive
+            ? "Enable Product"
+            : "Disable Product"
+        }
+        tone={
+          confirmState?.kind === "toggle_product" && confirmState.nextActive
+            ? "success"
+            : "warning"
+        }
+        busy={isDialogBusy}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={() => {
+          if (confirmState?.kind === "toggle_product") {
+            void toggleProductActive(confirmState.product, confirmState.nextActive);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmState?.kind === "update_user"}
+        title={confirmState?.kind === "update_user" ? confirmState.title : ""}
+        description={
+          confirmState?.kind === "update_user" ? confirmState.description : ""
+        }
+        confirmLabel="Confirm Change"
+        tone={confirmState?.kind === "update_user" ? confirmState.tone : "warning"}
+        busy={isDialogBusy}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={() => {
+          if (confirmState?.kind === "update_user") {
+            void updateUser(confirmState.user, confirmState.patch);
+          }
+        }}
+      />
     </div>
   );
 }

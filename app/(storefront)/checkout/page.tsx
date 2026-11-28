@@ -5,6 +5,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getAllConfigurationBundles } from "@/lib/services/pricing-catalogue";
 import { calculateConfigurationPrice } from "@/lib/domain/pricing";
 import { CheckoutView } from "@/components/checkout/CheckoutView";
+import { CheckoutSkeleton } from "@/components/ui/Skeleton";
 
 async function CheckoutContent({
   searchParamsPromise,
@@ -16,6 +17,7 @@ async function CheckoutContent({
     mat?: string;
     w?: string;
     h?: string;
+    cancelled?: string;
   }>;
 }) {
   const [session, params, bundles] = await Promise.all([
@@ -112,6 +114,7 @@ async function CheckoutContent({
       breakdown={breakdown}
       customerName={session.profile.fullName ?? session.email}
       customerEmail={session.email}
+      paymentCancelled={params.cancelled === "1"}
     />
   );
 }
@@ -124,6 +127,7 @@ export default function CheckoutPage(props: {
     mat?: string;
     w?: string;
     h?: string;
+    cancelled?: string;
   }>;
 }) {
   return (
@@ -137,11 +141,7 @@ export default function CheckoutPage(props: {
         </p>
       </div>
 
-      <Suspense
-        fallback={
-          <div className="h-96 animate-pulse rounded-lg border border-gray-200 bg-gray-50" />
-        }
-      >
+      <Suspense fallback={<CheckoutSkeleton />}>
         <CheckoutContent searchParamsPromise={props.searchParams} />
       </Suspense>
     </main>

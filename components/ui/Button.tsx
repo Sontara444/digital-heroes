@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Loader2 } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 type ButtonVariant = "primary" | "secondary" | "dark" | "ghost";
@@ -6,10 +7,10 @@ type ButtonSize = "sm" | "md" | "lg";
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    "bg-[#B85D3B] text-white hover:bg-[#9E4E30] border border-[#B85D3B]",
+    "bg-[#B85D3B] text-white hover:bg-[#9E4E30] border border-[#B85D3B] shadow-xs",
   secondary:
-    "bg-white text-gray-900 border border-gray-300 hover:bg-gray-50",
-  dark: "bg-gray-900 text-white border border-gray-900 hover:bg-gray-800",
+    "bg-white text-gray-900 border border-gray-300 hover:bg-gray-50 shadow-xs",
+  dark: "bg-gray-900 text-white border border-gray-900 hover:bg-gray-800 shadow-xs",
   ghost:
     "bg-transparent text-gray-700 border border-transparent hover:bg-gray-100 hover:text-gray-900",
 };
@@ -25,25 +26,35 @@ export function buttonClasses(
   size: ButtonSize = "md",
   className = "",
 ) {
-  return `inline-flex items-center justify-center gap-2 rounded-md font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:cursor-not-allowed disabled:opacity-50 ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`;
+  return `inline-flex items-center justify-center gap-2 rounded-md font-medium transition-all duration-150 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`;
 }
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  loading?: boolean;
+  loadingText?: string;
   children: ReactNode;
 }
 
 export function Button({
   variant = "primary",
   size = "md",
+  loading = false,
+  loadingText,
+  disabled,
   className = "",
   children,
   ...props
 }: ButtonProps) {
   return (
-    <button className={buttonClasses(variant, size, className)} {...props}>
-      {children}
+    <button
+      disabled={Boolean(disabled || loading)}
+      className={buttonClasses(variant, size, className)}
+      {...props}
+    >
+      {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+      {loading && loadingText ? loadingText : children}
     </button>
   );
 }

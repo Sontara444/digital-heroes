@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { getAllConfigurationBundles } from "@/lib/services/pricing-catalogue";
 import { ProductConfigurator } from "@/components/configurator/ProductConfigurator";
+import { ConfiguratorSkeleton } from "@/components/ui/Skeleton";
 
 async function ConfigureContent({
   searchParamsPromise,
@@ -30,11 +31,7 @@ export default function ConfigurePage(props: {
         </p>
       </div>
 
-      <Suspense
-        fallback={
-          <div className="h-96 animate-pulse rounded-lg border border-gray-200 bg-gray-50" />
-        }
-      >
+      <Suspense fallback={<ConfiguratorSkeleton />}>
         <ConfigureContent searchParamsPromise={props.searchParams} />
       </Suspense>
     </main>

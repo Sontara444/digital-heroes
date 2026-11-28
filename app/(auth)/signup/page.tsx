@@ -13,7 +13,14 @@ export default function SignupPage() {
       </Link>
       <Suspense
         fallback={
-          <div className="h-96 w-full max-w-md animate-pulse rounded-lg border border-gray-200 bg-white" />
+          <div className="w-full max-w-md space-y-4 rounded-xl border border-gray-200 bg-white p-6 shadow-xs sm:p-8">
+            <div className="h-7 w-44 animate-pulse rounded bg-gray-200" />
+            <div className="h-4 w-64 animate-pulse rounded bg-gray-200" />
+            <div className="h-10 w-full animate-pulse rounded bg-gray-200" />
+            <div className="h-10 w-full animate-pulse rounded bg-gray-200" />
+            <div className="h-10 w-full animate-pulse rounded bg-gray-200" />
+            <div className="h-10 w-full animate-pulse rounded bg-gray-200" />
+          </div>
         }
       >
         <AuthForm mode="signup" />

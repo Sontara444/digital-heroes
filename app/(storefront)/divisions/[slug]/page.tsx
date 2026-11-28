@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight } from "lucide-react";
 import { getDivisionBySlug, listActiveDivisions } from "@/lib/services/catalogue";
 import { Badge } from "@/components/ui/Badge";
 import { LinkButton } from "@/components/ui/Button";
+import { DivisionDetailSkeleton } from "@/components/ui/Skeleton";
 
 export async function generateStaticParams() {
   const divisions = await listActiveDivisions();
@@ -59,7 +60,7 @@ async function DivisionDetailContent({
             return (
               <div
                 key={product.id}
-                className="flex flex-col justify-between rounded-lg border border-gray-200 bg-white p-6"
+                className="flex flex-col justify-between rounded-lg border border-gray-200 bg-white p-6 transition-all duration-150 hover:border-gray-300 hover:shadow-xs"
               >
                 <div>
                   <div className="flex items-start justify-between gap-3">
@@ -132,14 +133,14 @@ async function DivisionDetailContent({
             {galleryItems.map((item) => (
               <div
                 key={item.id}
-                className="overflow-hidden rounded-lg border border-gray-200 bg-white"
+                className="group overflow-hidden rounded-lg border border-gray-200 bg-white transition-all duration-150 hover:border-gray-300 hover:shadow-xs"
               >
-                <div className="aspect-[16/10] border-b border-gray-200 bg-gray-50">
+                <div className="aspect-[16/10] overflow-hidden border-b border-gray-200 bg-gray-50">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={item.imageUrl}
                     alt={item.title}
-                    className="h-full w-full object-cover"
+                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                   />
                 </div>
                 <div className="p-4">
@@ -159,9 +160,9 @@ export default function DivisionPage(props: { params: Promise<{ slug: string }> 
   return (
     <Suspense
       fallback={
-        <div className="mx-auto max-w-6xl px-4 py-12">
-          <div className="h-64 animate-pulse rounded-lg border border-gray-200 bg-gray-50" />
-        </div>
+        <main className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+          <DivisionDetailSkeleton />
+        </main>
       }
     >
       <DivisionDetailContent paramsPromise={props.params} />

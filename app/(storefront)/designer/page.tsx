@@ -6,6 +6,7 @@ import {
   WebToPrintDesigner,
   type InitialSavedDesignData,
 } from "@/components/designer/WebToPrintDesigner";
+import { DesignerSkeleton } from "@/components/ui/Skeleton";
 import type { DesignDocumentState, Orientation } from "@/types/domain";
 
 async function DesignerContent({
@@ -129,11 +130,7 @@ export default function DesignerPage(props: {
         </p>
       </div>
 
-      <Suspense
-        fallback={
-          <div className="h-[520px] animate-pulse rounded-lg border border-gray-200 bg-gray-50" />
-        }
-      >
+      <Suspense fallback={<DesignerSkeleton />}>
         <DesignerContent searchParamsPromise={props.searchParams} />
       </Suspense>
     </main>
