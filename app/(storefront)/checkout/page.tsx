@@ -5,7 +5,6 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getAllConfigurationBundles } from "@/lib/services/pricing-catalogue";
 import { calculateConfigurationPrice } from "@/lib/domain/pricing";
 import { CheckoutView } from "@/components/checkout/CheckoutView";
-import { Badge } from "@/components/ui/Badge";
 
 async function CheckoutContent({
   searchParamsPromise,
@@ -27,16 +26,16 @@ async function CheckoutContent({
 
   if (!params.designId || !params.proofId) {
     return (
-      <div className="rounded-2xl border border-[#DCD7CC] bg-white p-8 text-center">
-        <h2 className="text-lg font-bold text-zinc-950">
+      <div className="rounded-lg border border-gray-200 bg-gray-50 p-8 text-center">
+        <h2 className="text-lg font-semibold text-gray-900">
           No approved proof selected
         </h2>
-        <p className="mt-2 text-sm text-zinc-600">
+        <p className="mt-2 text-sm text-gray-600">
           Configure a product, design your artwork, and approve a proof version first.
         </p>
         <Link
           href="/configure"
-          className="mt-5 inline-flex rounded-lg bg-[#C84B1F] px-5 py-2.5 text-sm font-semibold text-white"
+          className="mt-5 inline-flex rounded-md bg-[#B85D3B] px-5 py-2.5 text-sm font-medium text-white"
         >
           Start New Configuration
         </Link>
@@ -62,19 +61,18 @@ async function CheckoutContent({
 
   if (!design || !proof || proof.status !== "approved") {
     return (
-      <div className="rounded-2xl border border-amber-200 bg-amber-50 p-8 text-center">
-        <h2 className="text-lg font-bold text-amber-950">
-          Proof Approval Gate Locked
+      <div className="rounded-lg border border-amber-200 bg-amber-50 p-8 text-center">
+        <h2 className="text-lg font-semibold text-amber-950">
+          Proof Approval Required
         </h2>
         <p className="mt-2 text-sm text-amber-900">
-          Only designs with an explicitly approved proof version can proceed to
-          checkout.
+          Only designs with an approved proof version can proceed to checkout.
         </p>
         <Link
           href="/dashboard"
-          className="mt-5 inline-flex rounded-lg bg-zinc-950 px-5 py-2.5 text-sm font-semibold text-white"
+          className="mt-5 inline-flex rounded-md bg-gray-900 px-5 py-2.5 text-sm font-medium text-white"
         >
-          Go to Dashboard Proofs
+          Go to Dashboard
         </Link>
       </div>
     );
@@ -129,17 +127,19 @@ export default function CheckoutPage(props: {
   }>;
 }) {
   return (
-    <main className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
-      <div className="mb-8 border-b border-[#DCD7CC] pb-5">
-        <Badge tone="accent">Integrated Checkout</Badge>
-        <h1 className="mt-3 text-3xl font-extrabold tracking-tight text-zinc-950">
-          Complete order &amp; send to production
+    <main className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+      <div className="mb-8 border-b border-gray-200 pb-6">
+        <h1 className="text-3xl font-semibold tracking-tight text-gray-900">
+          Checkout
         </h1>
+        <p className="mt-2 text-sm text-gray-600">
+          Review your approved proof and complete your order.
+        </p>
       </div>
 
       <Suspense
         fallback={
-          <div className="h-96 animate-pulse rounded-2xl border border-[#DCD7CC] bg-white" />
+          <div className="h-96 animate-pulse rounded-lg border border-gray-200 bg-gray-50" />
         }
       >
         <CheckoutContent searchParamsPromise={props.searchParams} />

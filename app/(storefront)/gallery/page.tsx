@@ -4,7 +4,6 @@ import {
   listPublishedGalleryItems,
 } from "@/lib/services/catalogue";
 import { GalleryGrid } from "@/components/catalogue/GalleryGrid";
-import { Badge } from "@/components/ui/Badge";
 
 async function GalleryContent() {
   const [divisions, items] = await Promise.all([
@@ -17,22 +16,20 @@ async function GalleryContent() {
 
 export default function GalleryPage() {
   return (
-    <main className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
-      <div className="border-b border-[#DCD7CC] pb-6">
-        <Badge tone="accent">Live Production Archive</Badge>
-        <h1 className="mt-3 text-3xl font-extrabold tracking-tight text-zinc-950 sm:text-4xl">
-          Real print work by product family
+    <main className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+      <div className="border-b border-gray-200 pb-6">
+        <h1 className="text-3xl font-semibold tracking-tight text-gray-900">
+          Work Gallery
         </h1>
-        <p className="mt-2 max-w-2xl text-sm text-zinc-600 sm:text-base">
-          Browse completed jobs across our six print divisions — filter by family to
-          inspect bleed specs, substrates, and variable-data runs.
+        <p className="mt-2 max-w-2xl text-sm text-gray-600">
+          Browse real production examples across all six print divisions.
         </p>
       </div>
 
       <div className="mt-8">
         <Suspense
           fallback={
-            <div className="h-72 animate-pulse rounded-2xl border border-[#DCD7CC] bg-white" />
+            <div className="h-64 animate-pulse rounded-lg border border-gray-200 bg-gray-50" />
           }
         >
           <GalleryContent />

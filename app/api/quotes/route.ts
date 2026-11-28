@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth/session";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   calculateConfigurationPrice,
@@ -17,8 +18,16 @@ const quoteSchema = z.object({
   quantity: z.number().int().positive(),
 });
 
+function generateQuoteNumber(): string {
+  const datePart = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `QT-${datePart}-${rand}`;
+}
+
 /**
- * Persists a configured product snapshot as a QUOTE record (PRD §05, §11).
+ * Persists a configured product snapshot as a QUOTE in `product_configurations`
+ * AND creates a corresponding `QUOTE`-stage order so Admin Production Console sees
+ * quotes entering the pipeline immediately (PRD §05, §11).
  */
 export async function POST(request: Request) {
   const session = await getCurrentSession();
@@ -74,7 +83,7 @@ export async function POST(request: Request) {
     if (!isUuid) {
       return NextResponse.json({
         saved: false,
-        note: "Part 2 SQL migration not yet applied; quote verified in memory.",
+        note: "SQL migrations not yet applied.",
         breakdown,
       });
     }
@@ -104,13 +113,65 @@ export async function POST(request: Request) {
       .single();
 
     if (error) {
-      return NextResponse.json(
-        { error: error.message },
-        { status: 400 },
-      );
+      return NextResponse.json({ error: error.message }, { status: 400 });
     }
 
-    return NextResponse.json({ saved: true, quote: data, breakdown });
+    // Surface quote inside Admin Production Console's QUOTE pipeline stage
+    const admin = createSupabaseAdminClient();
+    const quoteNumber = generateQuoteNumber();
+    const { data: quoteOrder } = await admin
+      .from("orders")
+      .insert({
+        order_number: quoteNumber,
+        user_id: session.userId,
+        organization_id: session.profile.organizationId,
+        pipeline_stage: "QUOTE",
+        subtotal_ex_vat: breakdown.subtotalExVat,
+        discount_total: breakdown.discountTotalExVat,
+        vat_total: breakdown.vatAmount,
+        total_inc_vat: breakdown.totalIncVat,
+        currency: "GBP",
+        files_unlocked: false,
+      })
+      .select("id, order_number")
+      .single();
+
+    if (quoteOrder) {
+      await admin.from("order_items").insert({
+        order_id: quoteOrder.id,
+        product_id: bundle.product.id,
+        configuration_snapshot: {
+          productSlug: bundle.product.slug,
+          productName: bundle.product.name,
+          divisionName: bundle.division?.name ?? "Print Division",
+          materialCode: material?.code ?? "std",
+          materialName: material?.name ?? "Standard",
+          widthMm: parsed.data.widthMm,
+          heightMm: parsed.data.heightMm,
+          quantity: parsed.data.quantity,
+          discountPercent: breakdown.discountPercent,
+          proofVersion: "pending",
+        },
+        quantity: parsed.data.quantity,
+        unit_price_ex_vat: breakdown.unitPriceExVatAfterDiscount,
+        line_total_ex_vat: breakdown.subtotalExVat,
+      });
+
+      await admin.from("order_status_history").insert({
+        order_id: quoteOrder.id,
+        from_stage: null,
+        to_stage: "QUOTE",
+        changed_by: session.userId,
+        notes: "Customer saved configuration quote.",
+      });
+    }
+
+    return NextResponse.json({
+      saved: true,
+      quote: data,
+      quoteNumber: quoteOrder?.order_number ?? null,
+      breakdown,
+    });
   } catch {
     return NextResponse.json(
       { error: "Failed to save quote." },

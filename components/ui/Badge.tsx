@@ -3,12 +3,12 @@ import type { ReactNode } from "react";
 type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger" | "dark";
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
-  neutral: "border-zinc-300 bg-[#FAF9F5] text-zinc-700",
-  accent: "border-[#C84B1F]/30 bg-[#C84B1F]/10 text-[#A83A14]",
-  success: "border-emerald-300 bg-emerald-50 text-emerald-800",
-  warning: "border-amber-300 bg-amber-50 text-amber-900",
-  danger: "border-red-300 bg-red-50 text-red-800",
-  dark: "border-zinc-800 bg-zinc-950 text-zinc-100",
+  neutral: "bg-gray-100 text-gray-700 border-gray-200",
+  accent: "bg-orange-50 text-[#9E4E30] border-orange-200",
+  success: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  warning: "bg-amber-50 text-amber-800 border-amber-200",
+  danger: "bg-red-50 text-red-800 border-red-200",
+  dark: "bg-gray-900 text-white border-gray-900",
 };
 
 interface BadgeProps {
@@ -20,7 +20,7 @@ interface BadgeProps {
 export function Badge({ tone = "neutral", children, className = "" }: BadgeProps) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wider ${TONE_CLASSES[tone]} ${className}`}
+      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium ${TONE_CLASSES[tone]} ${className}`}
     >
       {children}
     </span>

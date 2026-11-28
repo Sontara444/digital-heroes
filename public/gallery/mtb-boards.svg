@@ -1,11 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" fill="none">
-  <rect width="640" height="420" fill="#F3F1EC"/>
-  <path d="M180 54 H460 L495 140 L440 356 H200 L145 140 Z" fill="#18181B" stroke="#E05A2B" stroke-width="4"/>
-  <rect x="215" y="72" width="44" height="12" rx="6" fill="#F3F1EC"/>
-  <rect x="381" y="72" width="44" height="12" rx="6" fill="#F3F1EC"/>
-  <text x="320" y="138" text-anchor="middle" fill="#E05A2B" font-family="monospace" font-size="14" font-weight="700" letter-spacing="2">RIDGECREST ENDURO</text>
-  <text x="320" y="246" text-anchor="middle" fill="#FAF9F5" font-family="system-ui, sans-serif" font-size="96" font-weight="800">117</text>
-  <rect x="210" y="280" width="220" height="36" rx="4" fill="#27272A"/>
-  <text x="320" y="303" text-anchor="middle" fill="#FAF9F5" font-family="monospace" font-size="14" font-weight="600">ELITE MEN · M. KOWALSKI</text>
-  <text x="56" y="392" fill="#52525B" font-family="monospace" font-size="12">DIVISION 03 · MTB BOARDS · 185 × 205 MM</text>
+  <rect width="640" height="420" fill="#EAE4D8"/>
+  <path d="M0 64 H640 M0 356 H640 M90 0 V420 M550 0 V420" stroke="#D5CEC0" stroke-width="1"/>
+  <!-- MTB Plate Contour + 4mm Bleed Outline -->
+  <path d="M180 48 H460 L498 136 L444 364 H196 L142 136 Z" fill="none" stroke="#B85D3B" stroke-width="1" stroke-dasharray="4 4"/>
+  <path d="M186 56 H454 L489 138 L438 354 H202 L151 138 Z" fill="#141517" stroke="#5B5852" stroke-width="1.5"/>
+  <!-- Zip tie slots -->
+  <rect x="218" y="74" width="42" height="10" rx="5" fill="#EAE4D8"/>
+  <rect x="380" y="74" width="42" height="10" rx="5" fill="#EAE4D8"/>
+  <text x="320" y="130" text-anchor="middle" fill="#B85D3B" font-family="monospace" font-size="12" font-weight="700" letter-spacing="3">RIDGECREST ENDURO</text>
+  <text x="320" y="244" text-anchor="middle" fill="#FAF8F3" font-family="Georgia, serif" font-size="98" font-weight="700">117</text>
+  <rect x="212" y="276" width="216" height="32" fill="#23252A" stroke="#4A4742"/>
+  <text x="320" y="296" text-anchor="middle" fill="#EAE4D8" font-family="monospace" font-size="11" font-weight="600" letter-spacing="1.5">ELITE MEN · M. KOWALSKI</text>
+  <text x="44" y="394" fill="#5B5852" font-family="monospace" font-size="10" letter-spacing="1.5">SPEC // DIV-03 · 185×205 MM · 0.8MM POLYPROPYLENE</text>
 </svg>

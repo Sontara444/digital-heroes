@@ -1,4 +1,3 @@
-import { Suspense } from "react";
 import Link from "next/link";
 import { requireCustomerUser } from "@/lib/auth/session";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -11,19 +10,17 @@ import {
 } from "@/components/dashboard/CustomerDashboardClient";
 import type { PipelineStage } from "@/types/domain";
 
-async function CustomerDashboardContent({
-  searchParamsPromise,
-}: {
-  searchParamsPromise: Promise<{ order?: string }>;
+export default async function CustomerDashboardPage(props: {
+  searchParams: Promise<{ order?: string }>;
 }) {
+  // Enforce customer role before returning HTML so admins/visitors get true HTTP 307 redirects.
   const [{ profile, userId }, searchParams] = await Promise.all([
     requireCustomerUser(),
-    searchParamsPromise,
+    props.searchParams,
   ]);
 
   const supabase = await createSupabaseServerClient();
 
-  // Strictly customer-scoped queries (never queries print_jobs or print_files per PRD §10)
   const [ordersRes, designsRes, proofsRes, productsRes] = await Promise.all([
     supabase
       .from("orders")
@@ -99,6 +96,7 @@ async function CustomerDashboardContent({
         productName: String(snap.productName ?? prod?.name ?? "Print Product"),
         widthMm: Number(snap.widthMm ?? 80),
         heightMm: Number(snap.heightMm ?? 80),
+        materialCode: String(snap.materialCode ?? "std"),
         materialName: String(snap.materialName ?? "Standard"),
         quantity: Number(snap.quantity ?? 50),
         readinessScore: Number(scoreMeta.readinessScore ?? 100),
@@ -132,58 +130,40 @@ async function CustomerDashboardContent({
   });
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
-      <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-[#DCD7CC] pb-6">
-        <div>
-          <p className="font-mono text-xs font-semibold uppercase tracking-[0.18em] text-[#C84B1F]">
-            Customer Portal
-          </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-zinc-950 sm:text-3xl">
-            {profile.fullName ?? profile.email}
-          </h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Link
-            href="/configure"
-            className="rounded-lg bg-[#C84B1F] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-white transition hover:bg-[#AD3D16]"
-          >
-            New Print Order
-          </Link>
-          <Link
-            href="/"
-            className="rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-xs font-semibold uppercase tracking-wider text-zinc-800 transition hover:border-zinc-950"
-          >
-            Storefront
-          </Link>
-          <SignOutButton />
-        </div>
-      </div>
-
-      <CustomerDashboardClient
-        profile={profile}
-        orders={orders}
-        savedDesigns={savedDesigns}
-        proofs={proofs}
-        highlightedOrderNumber={searchParams.order}
-      />
-    </div>
-  );
-}
-
-export default function CustomerDashboardPage(props: {
-  searchParams: Promise<{ order?: string }>;
-}) {
-  return (
-    <main className="min-h-screen bg-[#F4F2ED]">
-      <Suspense
-        fallback={
-          <div className="mx-auto max-w-6xl px-4 py-12">
-            <div className="h-64 animate-pulse rounded-2xl border border-[#DCD7CC] bg-white" />
+    <main className="min-h-screen bg-gray-50">
+      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-gray-200 pb-6">
+          <div>
+            <p className="text-xs font-medium text-[#B85D3B]">Customer Dashboard</p>
+            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-gray-900 sm:text-3xl">
+              {profile.fullName ?? profile.email}
+            </h1>
           </div>
-        }
-      >
-        <CustomerDashboardContent searchParamsPromise={props.searchParams} />
-      </Suspense>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href="/configure"
+              className="rounded-md bg-[#B85D3B] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#9E4E30]"
+            >
+              New Order
+            </Link>
+            <Link
+              href="/"
+              className="rounded-md border border-gray-300 bg-white px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
+            >
+              Storefront
+            </Link>
+            <SignOutButton />
+          </div>
+        </div>
+
+        <CustomerDashboardClient
+          profile={profile}
+          orders={orders}
+          savedDesigns={savedDesigns}
+          proofs={proofs}
+          highlightedOrderNumber={searchParams.order}
+        />
+      </div>
     </main>
   );
 }

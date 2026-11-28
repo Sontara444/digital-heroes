@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import Papa from "papaparse";
+import sharp from "sharp";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
@@ -14,6 +15,8 @@ function getExtension(fileName: string): string {
 
 /**
  * Handles finished artwork uploads (PDF/SVG/AI/PNG), logos, and CSV variable-data files (PRD §06, §07).
+ * Checks and surfaces storage upload errors explicitly, and stores full-res logos in object storage
+ * while returning a lightweight preview thumbnail for the browser canvas.
  */
 export async function POST(request: Request) {
   const session = await getCurrentSession();
@@ -43,6 +46,8 @@ export async function POST(request: Request) {
     const ext = getExtension(file.name);
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const admin = createSupabaseAdminClient();
 
     if (kind === "csv_data") {
       if (ext !== "csv") {
@@ -74,18 +79,24 @@ export async function POST(request: Request) {
         );
       }
 
-      const storagePath = `${session.userId}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-      const admin = createSupabaseAdminClient();
-      await admin.storage
+      const storagePath = `${session.userId}/${Date.now()}_${safeName}`;
+      const { error: uploadErr } = await admin.storage
         .from("csv-datasets")
         .upload(storagePath, buffer, { contentType: "text/csv", upsert: true });
+
+      if (uploadErr) {
+        return NextResponse.json(
+          { error: `CSV storage upload failed: ${uploadErr.message}` },
+          { status: 500 },
+        );
+      }
 
       return NextResponse.json({
         fileName: file.name,
         storagePath,
         headers,
         rowCount: parsed.data.length,
-        rows: parsed.data,
+        rows: parsed.data.slice(0, 50),
       });
     }
 
@@ -96,18 +107,44 @@ export async function POST(request: Request) {
           { status: 400 },
         );
       }
+
       const mime =
         ext === "svg"
           ? "image/svg+xml"
           : ext === "png"
             ? "image/png"
             : "image/jpeg";
-      const dataUrl = `data:${mime};base64,${buffer.toString("base64")}`;
+
+      const storagePath = `${session.userId}/logos/${Date.now()}_${safeName}`;
+      const { error: uploadErr } = await admin.storage
+        .from("design-uploads")
+        .upload(storagePath, buffer, { contentType: mime, upsert: true });
+
+      if (uploadErr) {
+        return NextResponse.json(
+          { error: `Logo upload failed: ${uploadErr.message}` },
+          { status: 500 },
+        );
+      }
+
+      // Generate lightweight preview thumbnail so design JSON never bloats past serverless body limits
+      let previewDataUrl: string;
+      if (ext === "svg" && buffer.byteLength <= 200 * 1024) {
+        previewDataUrl = `data:image/svg+xml;base64,${buffer.toString("base64")}`;
+      } else {
+        const thumbBuf = await sharp(buffer)
+          .resize(420, 420, { fit: "inside", withoutEnlargement: true })
+          .png({ compressionLevel: 8 })
+          .toBuffer();
+        previewDataUrl = `data:image/png;base64,${thumbBuf.toString("base64")}`;
+      }
+
       return NextResponse.json({
         fileName: file.name,
         fileFormat: ext,
         fileSizeBytes: file.size,
-        dataUrl,
+        storagePath,
+        dataUrl: previewDataUrl,
       });
     }
 
@@ -119,12 +156,20 @@ export async function POST(request: Request) {
       );
     }
 
-    const storagePath = `${session.userId}/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-    const admin = createSupabaseAdminClient();
-    await admin.storage.from("design-uploads").upload(storagePath, buffer, {
-      contentType: file.type || "application/octet-stream",
-      upsert: true,
-    });
+    const storagePath = `${session.userId}/${Date.now()}_${safeName}`;
+    const { error: uploadErr } = await admin.storage
+      .from("design-uploads")
+      .upload(storagePath, buffer, {
+        contentType: file.type || "application/octet-stream",
+        upsert: true,
+      });
+
+    if (uploadErr) {
+      return NextResponse.json(
+        { error: `Artwork upload failed: ${uploadErr.message}` },
+        { status: 500 },
+      );
+    }
 
     return NextResponse.json({
       fileName: file.name,

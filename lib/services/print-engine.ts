@@ -1,3 +1,4 @@
+import Papa from "papaparse";
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
 import { renderDesignToSvg } from "@/lib/domain/svg-renderer";
@@ -30,6 +31,65 @@ export interface GeneratedFileBuffers {
   dpi: number;
 }
 
+function computeTargetPixels(design: DesignDocumentState) {
+  const dpi = Math.max(150, Math.min(600, design.dpi || 300));
+  const totalWidthMm = design.widthMm + design.bleedMm * 2;
+  const totalHeightMm = design.heightMm + design.bleedMm * 2;
+  const rawPixelW = Math.round((totalWidthMm / 25.4) * dpi);
+  const rawPixelH = Math.round((totalHeightMm / 25.4) * dpi);
+  const maxDim = 4800;
+  const scale =
+    Math.max(rawPixelW, rawPixelH) > maxDim
+      ? maxDim / Math.max(rawPixelW, rawPixelH)
+      : 1;
+  return {
+    dpi,
+    totalWidthMm,
+    totalHeightMm,
+    targetPxW: Math.max(200, Math.round(rawPixelW * scale)),
+    targetPxH: Math.max(200, Math.round(rawPixelH * scale)),
+  };
+}
+
+async function wrapPngInPressPdf(options: {
+  pngBuffer: Buffer;
+  title: string;
+  widthMm: number;
+  heightMm: number;
+  bleedMm: number;
+}): Promise<Buffer> {
+  const totalWidthMm = options.widthMm + options.bleedMm * 2;
+  const totalHeightMm = options.heightMm + options.bleedMm * 2;
+
+  const pdfDoc = await PDFDocument.create();
+  pdfDoc.setTitle(options.title);
+  pdfDoc.setCreator("Digital Heroes Server Print Engine");
+  const pageWidthPt = totalWidthMm * PT_PER_MM;
+  const pageHeightPt = totalHeightMm * PT_PER_MM;
+  const page = pdfDoc.addPage([pageWidthPt, pageHeightPt]);
+
+  if (options.bleedMm > 0) {
+    const bleedPt = options.bleedMm * PT_PER_MM;
+    page.setTrimBox(
+      bleedPt,
+      bleedPt,
+      options.widthMm * PT_PER_MM,
+      options.heightMm * PT_PER_MM,
+    );
+  }
+
+  const embeddedPng = await pdfDoc.embedPng(options.pngBuffer);
+  page.drawImage(embeddedPng, {
+    x: 0,
+    y: 0,
+    width: pageWidthPt,
+    height: pageHeightPt,
+  });
+
+  const pdfBytes = await pdfDoc.save();
+  return Buffer.from(pdfBytes);
+}
+
 /**
  * Server-side renderer producing high-resolution PNG (exact DPI + bleed) and
  * press-sized PDF (exact trim + bleed dimensions in PostScript points) from SVG.
@@ -46,20 +106,7 @@ export async function renderArtworkBuffers(options: {
   }
 
   const { design, baseFileName } = options;
-  const dpi = Math.max(150, Math.min(600, design.dpi || 300));
-  const totalWidthMm = design.widthMm + design.bleedMm * 2;
-  const totalHeightMm = design.heightMm + design.bleedMm * 2;
-
-  // Cap raster pixel width safely for serverless memory while keeping true high-res ratio
-  const rawPixelW = Math.round((totalWidthMm / 25.4) * dpi);
-  const rawPixelH = Math.round((totalHeightMm / 25.4) * dpi);
-  const maxDim = 4800;
-  const scale =
-    Math.max(rawPixelW, rawPixelH) > maxDim
-      ? maxDim / Math.max(rawPixelW, rawPixelH)
-      : 1;
-  const targetPxW = Math.max(200, Math.round(rawPixelW * scale));
-  const targetPxH = Math.max(200, Math.round(rawPixelH * scale));
+  const { dpi, targetPxW, targetPxH } = computeTargetPixels(design);
 
   const svg = renderDesignToSvg(design, {
     includeBleed: true,
@@ -74,34 +121,13 @@ export async function renderArtworkBuffers(options: {
     .withMetadata({ density: dpi })
     .toBuffer();
 
-  // Create physical-size PDF document (1 mm = 2.83464567 pt)
-  const pdfDoc = await PDFDocument.create();
-  pdfDoc.setTitle(baseFileName);
-  pdfDoc.setCreator("Digital Heroes Server Print Engine");
-  const pageWidthPt = totalWidthMm * PT_PER_MM;
-  const pageHeightPt = totalHeightMm * PT_PER_MM;
-  const page = pdfDoc.addPage([pageWidthPt, pageHeightPt]);
-
-  if (design.bleedMm > 0) {
-    const bleedPt = design.bleedMm * PT_PER_MM;
-    page.setTrimBox(
-      bleedPt,
-      bleedPt,
-      design.widthMm * PT_PER_MM,
-      design.heightMm * PT_PER_MM,
-    );
-  }
-
-  const embeddedPng = await pdfDoc.embedPng(pngBuffer);
-  page.drawImage(embeddedPng, {
-    x: 0,
-    y: 0,
-    width: pageWidthPt,
-    height: pageHeightPt,
+  const pdfBuffer = await wrapPngInPressPdf({
+    pngBuffer,
+    title: baseFileName,
+    widthMm: design.widthMm,
+    heightMm: design.heightMm,
+    bleedMm: design.bleedMm,
   });
-
-  const pdfBytes = await pdfDoc.save();
-  const pdfBuffer = Buffer.from(pdfBytes);
 
   const isCsv = options.fileTypePrefix === "csv";
   return [
@@ -122,6 +148,157 @@ export async function renderArtworkBuffers(options: {
       dpi,
     },
   ];
+}
+
+/**
+ * Produces master print files when customer uploaded finished artwork (PDF/SVG/AI/PNG)
+ * directly from `design-uploads` storage rather than building layers in-browser.
+ */
+async function buildUploadedArtworkOutputs(options: {
+  admin: ReturnType<typeof createSupabaseAdminClient>;
+  design: DesignDocumentState;
+  baseFileName: string;
+}): Promise<GeneratedFileBuffers[]> {
+  const { admin, design, baseFileName } = options;
+  const uploaded = design.uploadedArtwork;
+  if (!uploaded?.storagePath) {
+    return renderArtworkBuffers({ design, baseFileName, fileTypePrefix: "base" });
+  }
+
+  const { data: blob, error: dlErr } = await admin.storage
+    .from("design-uploads")
+    .download(uploaded.storagePath);
+
+  if (dlErr || !blob) {
+    throw new Error(
+      `Failed to download uploaded artwork from storage: ${dlErr?.message ?? "Missing file"}`,
+    );
+  }
+
+  const rawBuffer = Buffer.from(await blob.arrayBuffer());
+  const { dpi, targetPxW, targetPxH } = computeTargetPixels(design);
+
+  if (uploaded.fileFormat === "png" || uploaded.fileFormat === "svg") {
+    const pngBuffer = await sharp(rawBuffer)
+      .resize(targetPxW, targetPxH, { fit: "contain", background: design.backgroundColorHex || "#FFFFFF" })
+      .png({ compressionLevel: 6 })
+      .withMetadata({ density: dpi })
+      .toBuffer();
+
+    const pdfBuffer = await wrapPngInPressPdf({
+      pngBuffer,
+      title: baseFileName,
+      widthMm: design.widthMm,
+      heightMm: design.heightMm,
+      bleedMm: design.bleedMm,
+    });
+
+    return [
+      {
+        fileName: `${baseFileName}.pdf`,
+        fileType: "pdf",
+        rowIndex: null,
+        buffer: pdfBuffer,
+        bleedMm: design.bleedMm,
+        dpi,
+      },
+      {
+        fileName: `${baseFileName}.png`,
+        fileType: "png",
+        rowIndex: null,
+        buffer: pngBuffer,
+        bleedMm: design.bleedMm,
+        dpi,
+      },
+    ];
+  }
+
+  // Original PDF or Adobe Illustrator (.ai) press file passed directly to print output
+  const companionBuffers = await renderArtworkBuffers({
+    design,
+    baseFileName: `${baseFileName}_spec_sheet`,
+    fileTypePrefix: "base",
+  });
+  const specPng = companionBuffers.find((f) => f.fileType === "png");
+
+  const results: GeneratedFileBuffers[] = [
+    {
+      fileName: `${baseFileName}.${uploaded.fileFormat}`,
+      fileType: "pdf",
+      rowIndex: null,
+      buffer: rawBuffer,
+      bleedMm: design.bleedMm,
+      dpi,
+    },
+  ];
+  if (specPng) {
+    results.push({ ...specPng, fileName: `${baseFileName}_preview.png` });
+  }
+  return results;
+}
+
+/**
+ * Hydrates full-resolution logos from `design-uploads` when `logoStoragePath` is set
+ * and loads full CSV datasets (>200 rows) from `csv-datasets` storage.
+ */
+async function hydrateDesignForPrint(
+  admin: ReturnType<typeof createSupabaseAdminClient>,
+  design: DesignDocumentState,
+): Promise<{
+  hydratedDesign: DesignDocumentState;
+  csvRows: Array<Record<string, string>>;
+}> {
+  const hydratedElements = await Promise.all(
+    (design.elements ?? []).map(async (el) => {
+      if (el.kind === "logo" && el.logoStoragePath) {
+        const { data: blob, error } = await admin.storage
+          .from("design-uploads")
+          .download(el.logoStoragePath);
+        if (!error && blob) {
+          const buf = Buffer.from(await blob.arrayBuffer());
+          const ext = el.logoStoragePath.toLowerCase().split(".").pop();
+          const mime =
+            ext === "svg"
+              ? "image/svg+xml"
+              : ext === "jpg" || ext === "jpeg"
+                ? "image/jpeg"
+                : "image/png";
+          return {
+            ...el,
+            logoDataUrl: `data:${mime};base64,${buf.toString("base64")}`,
+          };
+        }
+      }
+      return el;
+    }),
+  );
+
+  let csvRows = design.csvMerge?.sampleRows ?? [];
+  const csvPath = design.csvMerge?.storagePath;
+  if (csvPath && !csvPath.startsWith("sample/") && !csvPath.startsWith("local/")) {
+    const { data: csvBlob, error: csvErr } = await admin.storage
+      .from("csv-datasets")
+      .download(csvPath);
+    if (csvErr || !csvBlob) {
+      throw new Error(
+        `Failed to load full CSV dataset: ${csvErr?.message ?? "Missing CSV"}`,
+      );
+    }
+    const csvText = Buffer.from(await csvBlob.arrayBuffer()).toString("utf8");
+    const parsed = Papa.parse<Record<string, string>>(csvText, {
+      header: true,
+      skipEmptyLines: true,
+      transformHeader: (h) => h.trim(),
+    });
+    if (parsed.data.length > 0) {
+      csvRows = parsed.data;
+    }
+  }
+
+  return {
+    hydratedDesign: { ...design, elements: hydratedElements },
+    csvRows,
+  };
 }
 
 /**
@@ -168,7 +345,7 @@ export async function executeServerPrintJob(input: {
     input.productSlug,
   );
 
-  // 2. Create or update print_job record
+  // 2. Create print_job record
   const { data: printJob, error: jobErr } = await admin
     .from("print_jobs")
     .insert({
@@ -190,32 +367,46 @@ export async function executeServerPrintJob(input: {
   }
 
   try {
+    const { hydratedDesign, csvRows } = await hydrateDesignForPrint(
+      admin,
+      input.designState,
+    );
+
     const generated: GeneratedFileBuffers[] = [];
+    const baseName = `${input.orderNumber}_${input.productSlug}_master`;
 
-    // Master print-ready PDF + PNG
-    const masterFiles = await renderArtworkBuffers({
-      design: input.designState,
-      baseFileName: `${input.orderNumber}_${input.productSlug}_master`,
-      fileTypePrefix: "base",
-      rowIndex: null,
-    });
-    generated.push(...masterFiles);
+    // Master output (finished uploaded artwork OR in-browser designer output)
+    if (hydratedDesign.mode === "upload" && hydratedDesign.uploadedArtwork) {
+      const uploadedFiles = await buildUploadedArtworkOutputs({
+        admin,
+        design: hydratedDesign,
+        baseFileName: baseName,
+      });
+      generated.push(...uploadedFiles);
+    } else {
+      const masterFiles = await renderArtworkBuffers({
+        design: hydratedDesign,
+        baseFileName: baseName,
+        fileTypePrefix: "base",
+        rowIndex: null,
+      });
+      generated.push(...masterFiles);
+    }
 
-    // CSV Variable-Data Merge: generate 1 artwork set per CSV row (PRD §07)
-    const rows = input.designState.csvMerge?.sampleRows ?? [];
-    for (let idx = 0; idx < rows.length; idx++) {
+    // Full CSV Variable-Data Merge: 1 PDF + 1 PNG per row (PRD §07)
+    for (let idx = 0; idx < csvRows.length; idx++) {
       const rowNum = String(idx + 1).padStart(4, "0");
       const rowFiles = await renderArtworkBuffers({
-        design: input.designState,
+        design: hydratedDesign,
         baseFileName: `${input.orderNumber}_row_${rowNum}`,
         fileTypePrefix: "csv",
         rowIndex: idx + 1,
-        variableRow: rows[idx],
+        variableRow: csvRows[idx],
       });
       generated.push(...rowFiles);
     }
 
-    // Upload all generated print-ready files to private `print-outputs` bucket
+    // Upload all generated print-ready files to private `print-outputs` bucket with error checks
     const fileRecords: Array<{
       print_job_id: string;
       file_name: string;
@@ -229,16 +420,22 @@ export async function executeServerPrintJob(input: {
 
     for (const file of generated) {
       const storagePath = `${outputDirectory}/${file.fileName}`;
-      const contentType = file.fileName.endsWith(".pdf")
-        ? "application/pdf"
-        : "image/png";
+      const contentType = file.fileName.endsWith(".png")
+        ? "image/png"
+        : "application/pdf";
 
-      await admin.storage
+      const { error: uploadErr } = await admin.storage
         .from("print-outputs")
         .upload(storagePath, file.buffer, {
           contentType,
           upsert: true,
         });
+
+      if (uploadErr) {
+        throw new Error(
+          `Print storage upload failed for ${file.fileName}: ${uploadErr.message}`,
+        );
+      }
 
       fileRecords.push({
         print_job_id: printJob.id,
@@ -252,7 +449,13 @@ export async function executeServerPrintJob(input: {
       });
     }
 
-    await admin.from("print_files").insert(fileRecords);
+    const { error: insertFilesErr } = await admin
+      .from("print_files")
+      .insert(fileRecords);
+
+    if (insertFilesErr) {
+      throw new Error(`Failed to record print files: ${insertFilesErr.message}`);
+    }
 
     const nowIso = new Date().toISOString();
     await admin

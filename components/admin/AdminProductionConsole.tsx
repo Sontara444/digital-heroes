@@ -4,15 +4,11 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Archive,
-  BarChart3,
   CheckCircle2,
   Download,
   FileSpreadsheet,
   Lock,
-  Package,
   Search,
-  Settings,
-  Users,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/domain/pricing";
 import type { PipelineStage } from "@/types/domain";
@@ -53,6 +49,7 @@ export interface AdminProductRecord {
   isActive: boolean;
   baseSetupFee: number;
   ratePerSqCm: number;
+  templateCount: number;
 }
 
 interface AdminProductionConsoleProps {
@@ -83,12 +80,22 @@ export function AdminProductionConsole({
   const [jobs, setJobs] = useState(initialJobs);
   const [users, setUsers] = useState(initialUsers);
   const [products, setProducts] = useState(initialProducts);
+  const [pricingDrafts, setPricingDrafts] = useState<
+    Record<string, { setup: string; rate: string }>
+  >(() =>
+    Object.fromEntries(
+      initialProducts.map((p) => [
+        p.id,
+        { setup: String(p.baseSetupFee), rate: String(p.ratePerSqCm) },
+      ]),
+    ),
+  );
 
-  // Searchable Job Database filters (PRD §11)
   const [searchQuery, setSearchQuery] = useState("");
   const [stageFilter, setStageFilter] = useState<string>("ALL");
   const [divisionFilter, setDivisionFilter] = useState<string>("ALL");
   const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
 
@@ -104,7 +111,9 @@ export function AdminProductionConsole({
       if (divisionFilter !== "ALL" && job.divisionName !== divisionFilter) {
         return false;
       }
-      if (dateFrom && job.createdAt.slice(0, 10) < dateFrom) return false;
+      const createdDate = job.createdAt.slice(0, 10);
+      if (dateFrom && createdDate < dateFrom) return false;
+      if (dateTo && createdDate > dateTo) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const match =
@@ -116,9 +125,8 @@ export function AdminProductionConsole({
       }
       return true;
     });
-  }, [jobs, showArchived, stageFilter, divisionFilter, dateFrom, searchQuery]);
+  }, [jobs, showArchived, stageFilter, divisionFilter, dateFrom, dateTo, searchQuery]);
 
-  // Analytics calculations (PRD §11: orders, revenue, product-family throughput)
   const analytics = useMemo(() => {
     const totalOrders = jobs.length;
     const totalRevenueIncVat = jobs.reduce((acc, j) => acc + j.totalIncVat, 0);
@@ -151,7 +159,7 @@ export function AdminProductionConsole({
   }, [jobs]);
 
   async function updateJobStage(orderId: string, pipelineStage: PipelineStage) {
-    setBusyMessage("Updating pipeline stage...");
+    setBusyMessage("Updating status...");
     try {
       const res = await fetch(`/api/admin/orders/${orderId}/stage`, {
         method: "PATCH",
@@ -170,7 +178,7 @@ export function AdminProductionConsole({
   }
 
   async function toggleArchive(orderId: string, isArchived: boolean) {
-    setBusyMessage(isArchived ? "Archiving job..." : "Restoring job...");
+    setBusyMessage(isArchived ? "Archiving..." : "Restoring...");
     try {
       const res = await fetch(`/api/admin/orders/${orderId}/stage`, {
         method: "PATCH",
@@ -187,35 +195,78 @@ export function AdminProductionConsole({
     }
   }
 
-  async function toggleUserRole(userId: string, nextRole: "customer" | "admin") {
-    const res = await fetch("/api/admin/users", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId, role: nextRole }),
-    });
-    if (res.ok) {
-      setUsers((prev) =>
-        prev.map((u) => (u.id === userId ? { ...u, role: nextRole } : u)),
-      );
+  async function updateUser(
+    userId: string,
+    patch: { role?: "customer" | "admin"; accountStatus?: AdminUserRecord["accountStatus"] },
+  ) {
+    setBusyMessage("Updating user...");
+    try {
+      const res = await fetch("/api/admin/users", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, ...patch }),
+      });
+      if (res.ok) {
+        setUsers((prev) =>
+          prev.map((u) => (u.id === userId ? { ...u, ...patch } : u)),
+        );
+      }
+    } finally {
+      setBusyMessage(null);
     }
   }
 
   async function toggleProductActive(productId: string, isActive: boolean) {
-    const res = await fetch("/api/admin/products", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ productId, isActive }),
-    });
-    if (res.ok) {
-      setProducts((prev) =>
-        prev.map((p) => (p.id === productId ? { ...p, isActive } : p)),
-      );
+    setBusyMessage("Updating product...");
+    try {
+      const res = await fetch("/api/admin/products", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ productId, isActive }),
+      });
+      if (res.ok) {
+        setProducts((prev) =>
+          prev.map((p) => (p.id === productId ? { ...p, isActive } : p)),
+        );
+      }
+    } finally {
+      setBusyMessage(null);
+    }
+  }
+
+  async function saveProductPricing(productId: string) {
+    const draft = pricingDrafts[productId];
+    if (!draft) return;
+    const baseSetupFee = Number(draft.setup);
+    const ratePerSqCm = Number(draft.rate);
+    if (!Number.isFinite(baseSetupFee) || !Number.isFinite(ratePerSqCm) || ratePerSqCm <= 0) {
+      setBusyMessage("Setup fee must be >= 0 and area rate > 0.");
+      return;
+    }
+
+    setBusyMessage("Saving pricing rule...");
+    try {
+      const res = await fetch("/api/admin/products", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ productId, baseSetupFee, ratePerSqCm }),
+      });
+      if (res.ok) {
+        setProducts((prev) =>
+          prev.map((p) =>
+            p.id === productId ? { ...p, baseSetupFee, ratePerSqCm } : p,
+          ),
+        );
+        setBusyMessage("Pricing rule updated.");
+      }
+    } catch {
+      setBusyMessage("Failed to update pricing rule.");
     }
   }
 
   return (
     <div className="space-y-6">
-      {/* Top Pipeline Overview Strip */}
+      {/* Stage Counts */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {PIPELINE_STAGES.map((stage) => {
           const count = jobs.filter(
@@ -230,86 +281,75 @@ export function AdminProductionConsole({
                 setShowArchived(false);
                 setStageFilter(stageFilter === stage ? "ALL" : stage);
               }}
-              className={`rounded-xl border p-3.5 text-left transition ${
+              className={`rounded-lg border p-3.5 text-left transition-colors ${
                 stageFilter === stage
-                  ? "border-[#E05A2B] bg-zinc-900"
-                  : "border-zinc-800 bg-zinc-900/70 hover:border-zinc-600"
+                  ? "border-[#B85D3B] bg-orange-50/40"
+                  : "border-gray-200 bg-white hover:bg-gray-50"
               }`}
             >
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                {stage}
-              </p>
-              <p className="mt-1 font-mono text-2xl font-extrabold text-white">
-                {count}
-              </p>
+              <p className="text-xs font-medium text-gray-500">{stage}</p>
+              <p className="mt-1 text-2xl font-semibold text-gray-900">{count}</p>
             </button>
           );
         })}
       </div>
 
-      {/* Navigation Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
+      {/* Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-4">
         <div className="flex flex-wrap gap-2">
           {(
             [
-              { id: "pipeline", label: "Job Pipeline & Files", icon: Package },
-              { id: "reports", label: "Reports & Analytics", icon: BarChart3 },
-              { id: "users", label: "Users", icon: Users },
-              { id: "products", label: "Products & Pricing", icon: Settings },
+              { id: "pipeline", label: "Jobs & Files" },
+              { id: "reports", label: "Reports" },
+              { id: "users", label: "Users" },
+              { id: "products", label: "Products & Pricing" },
             ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                  activeTab === tab.id
-                    ? "bg-[#C84B1F] text-white"
-                    : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {tab.label}
-              </button>
-            );
-          })}
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`rounded-md px-3.5 py-2 text-xs font-medium transition-colors ${
+                activeTab === tab.id
+                  ? "bg-gray-900 text-white"
+                  : "border border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
         <a
           href="/api/admin/export/xero"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 font-mono text-xs font-semibold text-zinc-200 hover:border-zinc-500"
+          className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
         >
-          <FileSpreadsheet className="h-3.5 w-3.5 text-[#E05A2B]" />
+          <FileSpreadsheet className="h-3.5 w-3.5" />
           Export Xero CSV
         </a>
       </div>
 
-      {busyMessage && (
-        <p className="font-mono text-xs text-[#E05A2B]">{busyMessage}</p>
-      )}
+      {busyMessage && <p className="text-xs text-[#B85D3B]">{busyMessage}</p>}
 
       {activeTab === "pipeline" && (
         <div className="space-y-4">
-          {/* Search & Filters */}
-          <div className="grid gap-3 rounded-2xl border border-zinc-800 bg-zinc-900 p-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid gap-3 rounded-lg border border-gray-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-6">
             <div className="relative lg:col-span-2">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search order #, customer, product..."
-                className="w-full rounded-lg border border-zinc-700 bg-zinc-950 py-2 pl-9 pr-3 text-xs text-white placeholder:text-zinc-500"
+                className="w-full rounded-md border border-gray-300 bg-white py-2 pl-9 pr-3 text-xs text-gray-900"
               />
             </div>
             <select
               value={divisionFilter}
               onChange={(e) => setDivisionFilter(e.target.value)}
-              className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs text-white"
+              className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs text-gray-900"
             >
-              <option value="ALL">All Product Families</option>
+              <option value="ALL">All Divisions</option>
               {uniqueDivisions.map((div) => (
                 <option key={div} value={div}>
                   {div}
@@ -318,61 +358,69 @@ export function AdminProductionConsole({
             </select>
             <input
               type="date"
+              aria-label="Filter from date"
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
-              className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs text-white"
+              className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs text-gray-900"
+            />
+            <input
+              type="date"
+              aria-label="Filter to date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs text-gray-900"
             />
             <button
               type="button"
               onClick={() => setShowArchived((v) => !v)}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium ${
                 showArchived
-                  ? "border-[#E05A2B] bg-[#E05A2B]/15 text-[#E05A2B]"
-                  : "border-zinc-700 bg-zinc-950 text-zinc-300"
+                  ? "border-[#B85D3B] bg-orange-50 text-[#9E4E30]"
+                  : "border-gray-300 bg-white text-gray-700"
               }`}
             >
               <Archive className="h-3.5 w-3.5" />
-              {showArchived ? "Viewing Archive" : "Active Queue"}
+              {showArchived ? "Archive" : "Active Queue"}
             </button>
           </div>
 
           {filteredJobs.length === 0 ? (
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-8 text-center text-sm text-zinc-400">
-              No matching jobs in {showArchived ? "archive" : "active queue"}.
+            <div className="rounded-lg border border-gray-200 bg-white p-8 text-center text-sm text-gray-500">
+              No matching jobs found.
             </div>
           ) : (
             <div className="space-y-3">
               {filteredJobs.map((job) => (
                 <div
                   key={job.id}
-                  className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-zinc-800 bg-zinc-900 p-5"
+                  className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-gray-200 bg-white p-5"
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-sm font-bold text-white">
+                      <span className="text-sm font-semibold text-gray-900">
                         {job.orderNumber}
                       </span>
                       <Badge tone="accent">{job.divisionName}</Badge>
                       {job.filesUnlocked ? (
                         <Badge tone="success">
                           <CheckCircle2 className="h-3 w-3" />
-                          Ready for Production ({job.fileCount} files)
+                          Ready ({job.fileCount} files)
                         </Badge>
                       ) : (
                         <Badge tone="warning">
                           <Lock className="h-3 w-3" />
-                          Files Locked (Awaiting Proof)
+                          Locked (Awaiting Proof)
                         </Badge>
                       )}
                     </div>
-                    <p className="text-sm text-zinc-200">
+                    <p className="text-sm text-gray-800">
                       {job.productName} · {job.quantity} units ·{" "}
-                      <span className="font-mono font-bold">
+                      <span className="font-semibold">
                         {formatCurrency(job.totalIncVat)}
                       </span>
                     </p>
-                    <p className="font-mono text-xs text-zinc-400">
-                      Customer: {job.customerName} ({job.customerEmail}) ·{" "}
+                    <p className="text-xs text-gray-500">
+                      {job.customerName} ({job.customerEmail}) ·{" "}
                       {job.createdAt.slice(0, 10)}
                       {job.outputDirectory ? ` · ${job.outputDirectory}` : ""}
                     </p>
@@ -385,7 +433,7 @@ export function AdminProductionConsole({
                       onChange={(e) =>
                         updateJobStage(job.id, e.target.value as PipelineStage)
                       }
-                      className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 font-mono text-xs font-semibold text-white"
+                      className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-900"
                     >
                       {PIPELINE_STAGES.map((st) => (
                         <option key={st} value={st}>
@@ -397,7 +445,7 @@ export function AdminProductionConsole({
                     {job.filesUnlocked && (
                       <a
                         href={`/api/admin/orders/${job.id}/download`}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#C84B1F] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#AD3D16]"
+                        className="inline-flex items-center gap-1.5 rounded-md bg-[#B85D3B] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#9E4E30]"
                       >
                         <Download className="h-3.5 w-3.5" />
                         Download ZIP
@@ -407,7 +455,7 @@ export function AdminProductionConsole({
                     <button
                       type="button"
                       onClick={() => toggleArchive(job.id, !job.isArchived)}
-                      className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-xs font-semibold text-zinc-300 hover:border-zinc-500"
+                      className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
                     >
                       {job.isArchived ? "Restore" : "Archive"}
                     </button>
@@ -422,53 +470,47 @@ export function AdminProductionConsole({
       {activeTab === "reports" && (
         <div className="space-y-6">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
-              <p className="font-mono text-xs uppercase text-zinc-400">Total Orders</p>
-              <p className="mt-2 font-mono text-3xl font-extrabold text-white">
+            <div className="rounded-lg border border-gray-200 bg-white p-5">
+              <p className="text-xs font-medium text-gray-500">Total Orders</p>
+              <p className="mt-2 text-2xl font-semibold text-gray-900">
                 {analytics.totalOrders}
               </p>
             </div>
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
-              <p className="font-mono text-xs uppercase text-zinc-400">
-                Revenue (inc. VAT)
-              </p>
-              <p className="mt-2 font-mono text-3xl font-extrabold text-emerald-400">
+            <div className="rounded-lg border border-gray-200 bg-white p-5">
+              <p className="text-xs font-medium text-gray-500">Revenue (inc. VAT)</p>
+              <p className="mt-2 text-2xl font-semibold text-gray-900">
                 {formatCurrency(analytics.totalRevenueIncVat)}
               </p>
             </div>
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
-              <p className="font-mono text-xs uppercase text-zinc-400">
-                Net Revenue (ex VAT)
-              </p>
-              <p className="mt-2 font-mono text-3xl font-extrabold text-white">
+            <div className="rounded-lg border border-gray-200 bg-white p-5">
+              <p className="text-xs font-medium text-gray-500">Net Revenue (ex VAT)</p>
+              <p className="mt-2 text-2xl font-semibold text-gray-900">
                 {formatCurrency(analytics.totalRevenueExVat)}
               </p>
             </div>
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
-              <p className="font-mono text-xs uppercase text-zinc-400">
-                Print-Ready Unlocked
-              </p>
-              <p className="mt-2 font-mono text-3xl font-extrabold text-[#E05A2B]">
+            <div className="rounded-lg border border-gray-200 bg-white p-5">
+              <p className="text-xs font-medium text-gray-500">Files Unlocked</p>
+              <p className="mt-2 text-2xl font-semibold text-[#B85D3B]">
                 {analytics.unlockedCount} / {analytics.totalOrders}
               </p>
             </div>
           </div>
 
-          <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6">
-            <h3 className="text-sm font-bold uppercase tracking-wider text-white">
-              Product-Family Throughput
+          <div className="rounded-lg border border-gray-200 bg-white p-6">
+            <h3 className="text-sm font-semibold text-gray-900">
+              Throughput by Division
             </h3>
-            <div className="mt-4 space-y-3">
+            <div className="mt-4 space-y-2">
               {analytics.throughput.map(([division, stats]) => (
                 <div
                   key={division}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 font-mono text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-200 bg-gray-50 p-3 text-xs"
                 >
-                  <span className="font-bold text-white">{division}</span>
-                  <div className="flex gap-6 text-zinc-300">
+                  <span className="font-semibold text-gray-900">{division}</span>
+                  <div className="flex gap-6 text-gray-600">
                     <span>{stats.orders} orders</span>
                     <span>{stats.units} units</span>
-                    <span className="text-emerald-400">
+                    <span className="font-semibold text-gray-900">
                       {formatCurrency(stats.revenueIncVat)}
                     </span>
                   </div>
@@ -480,23 +522,23 @@ export function AdminProductionConsole({
       )}
 
       {activeTab === "users" && (
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6">
-          <h3 className="text-sm font-bold uppercase tracking-wider text-white">
-            Platform Users ({users.length})
+        <div className="rounded-lg border border-gray-200 bg-white p-6">
+          <h3 className="text-sm font-semibold text-gray-900">
+            Users ({users.length})
           </h3>
-          <div className="mt-4 space-y-2.5">
+          <div className="mt-4 space-y-2">
             {users.map((u) => (
               <div
                 key={u.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 text-xs"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-gray-200 bg-gray-50 p-3 text-xs"
               >
                 <div>
-                  <p className="font-semibold text-white">
+                  <p className="font-medium text-gray-900">
                     {u.fullName ?? u.email}
                   </p>
-                  <p className="font-mono text-zinc-400">{u.email}</p>
+                  <p className="text-gray-500">{u.email}</p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Badge tone={u.role === "admin" ? "accent" : "neutral"}>
                     {u.role}
                   </Badge>
@@ -504,12 +546,29 @@ export function AdminProductionConsole({
                     aria-label={`Role for ${u.email}`}
                     value={u.role}
                     onChange={(e) =>
-                      toggleUserRole(u.id, e.target.value as "customer" | "admin")
+                      updateUser(u.id, {
+                        role: e.target.value as "customer" | "admin",
+                      })
                     }
-                    className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-xs text-white"
+                    className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900"
                   >
                     <option value="customer">customer</option>
                     <option value="admin">admin</option>
+                  </select>
+                  <select
+                    aria-label={`Account status for ${u.email}`}
+                    value={u.accountStatus}
+                    onChange={(e) =>
+                      updateUser(u.id, {
+                        accountStatus: e.target
+                          .value as AdminUserRecord["accountStatus"],
+                      })
+                    }
+                    className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900"
+                  >
+                    <option value="active">active</option>
+                    <option value="suspended">suspended</option>
+                    <option value="pending">pending</option>
                   </select>
                 </div>
               </div>
@@ -519,39 +578,84 @@ export function AdminProductionConsole({
       )}
 
       {activeTab === "products" && (
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6">
-          <h3 className="text-sm font-bold uppercase tracking-wider text-white">
-            Parameter-Driven Products &amp; Pricing Rules ({products.length})
+        <div className="rounded-lg border border-gray-200 bg-white p-6">
+          <h3 className="text-sm font-semibold text-gray-900">
+            Products, Templates &amp; Pricing ({products.length})
           </h3>
-          <div className="mt-4 space-y-2.5">
-            {products.map((prod) => (
-              <div
-                key={prod.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950 p-4 text-xs"
-              >
-                <div>
-                  <p className="font-mono text-[10px] uppercase text-[#E05A2B]">
-                    {prod.divisionName}
-                  </p>
-                  <p className="text-sm font-bold text-white">{prod.name}</p>
-                  <p className="font-mono text-zinc-400">
-                    Setup: {formatCurrency(prod.baseSetupFee)} · Area Rate: £
-                    {prod.ratePerSqCm.toFixed(4)}/cm²
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => toggleProductActive(prod.id, !prod.isActive)}
-                  className={`rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold ${
-                    prod.isActive
-                      ? "border-emerald-500/40 bg-emerald-950/40 text-emerald-300"
-                      : "border-zinc-700 bg-zinc-900 text-zinc-400"
-                  }`}
+          <div className="mt-4 space-y-3">
+            {products.map((prod) => {
+              const draft = pricingDrafts[prod.id] ?? {
+                setup: String(prod.baseSetupFee),
+                rate: String(prod.ratePerSqCm),
+              };
+              return (
+                <div
+                  key={prod.id}
+                  className="flex flex-wrap items-center justify-between gap-4 rounded-md border border-gray-200 bg-gray-50 p-4 text-xs"
                 >
-                  {prod.isActive ? "Active" : "Disabled"}
-                </button>
-              </div>
-            ))}
+                  <div>
+                    <p className="font-medium text-[#B85D3B]">{prod.divisionName}</p>
+                    <p className="text-sm font-semibold text-gray-900">{prod.name}</p>
+                    <p className="text-gray-500">
+                      {prod.templateCount} template(s) configured
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="flex items-center gap-1 text-gray-600">
+                      <span>Setup £</span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        value={draft.setup}
+                        onChange={(e) =>
+                          setPricingDrafts((prev) => ({
+                            ...prev,
+                            [prod.id]: { ...draft, setup: e.target.value },
+                          }))
+                        }
+                        className="w-20 rounded-md border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1 text-gray-600">
+                      <span>Rate/cm² £</span>
+                      <input
+                        type="number"
+                        step="0.0005"
+                        min="0.0001"
+                        value={draft.rate}
+                        onChange={(e) =>
+                          setPricingDrafts((prev) => ({
+                            ...prev,
+                            [prod.id]: { ...draft, rate: e.target.value },
+                          }))
+                        }
+                        className="w-24 rounded-md border border-gray-300 bg-white px-2 py-1 text-xs text-gray-900"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => saveProductPricing(prod.id)}
+                      className="rounded-md bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-800"
+                    >
+                      Save Rule
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleProductActive(prod.id, !prod.isActive)}
+                      className={`rounded-md border px-3 py-1.5 text-xs font-medium ${
+                        prod.isActive
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                          : "border-gray-300 bg-white text-gray-600"
+                      }`}
+                    >
+                      {prod.isActive ? "Active" : "Disabled"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

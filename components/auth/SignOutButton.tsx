@@ -30,7 +30,7 @@ export function SignOutButton({ className }: SignOutButtonProps) {
       disabled={loading}
       className={
         className ??
-        "inline-flex items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-xs font-semibold uppercase tracking-wider text-zinc-800 transition hover:border-zinc-950 hover:bg-zinc-50 disabled:opacity-60"
+        "inline-flex items-center gap-2 rounded-md border border-gray-300 bg-white px-3.5 py-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
       }
     >
       {loading ? (

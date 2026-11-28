@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, CreditCard, Loader2, ShieldCheck } from "lucide-react";
+import { CheckCircle2, CreditCard, Loader2 } from "lucide-react";
 import { formatCurrency } from "@/lib/domain/pricing";
 import type { PriceBreakdown } from "@/types/domain";
 import { Badge } from "@/components/ui/Badge";
@@ -101,22 +101,19 @@ export function CheckoutView({
     <div className="grid gap-8 lg:grid-cols-12">
       <form
         onSubmit={handleCheckout}
-        className="space-y-6 rounded-2xl border border-[#DCD7CC] bg-white p-6 lg:col-span-7"
+        className="space-y-5 rounded-lg border border-gray-200 bg-white p-6 lg:col-span-7"
       >
-        <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
-          <div>
-            <Badge tone="success">Proof {proofVersion} Approved</Badge>
-            <h2 className="mt-2 text-xl font-bold text-zinc-950">
-              Dispatch &amp; Per-Order Checkout
-            </h2>
-          </div>
-          <ShieldCheck className="h-6 w-6 text-emerald-700" />
+        <div className="flex items-center justify-between border-b border-gray-100 pb-4">
+          <h2 className="text-lg font-semibold text-gray-900">
+            Delivery Details
+          </h2>
+          <Badge tone="success">Proof {proofVersion} Approved</Badge>
         </div>
 
         {errorMsg && (
           <div
             role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+            className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
           >
             {errorMsg}
           </div>
@@ -124,146 +121,141 @@ export function CheckoutView({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-zinc-600">
+            <label className="mb-1 block text-xs font-medium text-gray-700">
               Recipient Name
             </label>
             <input
               required
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+              className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-zinc-600">
-              Company / Club (Optional)
+            <label className="mb-1 block text-xs font-medium text-gray-700">
+              Company (Optional)
             </label>
             <input
               value={company}
               onChange={(e) => setCompany(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+              className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
             />
           </div>
           <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-semibold uppercase text-zinc-600">
-              Delivery Address
+            <label className="mb-1 block text-xs font-medium text-gray-700">
+              Street Address
             </label>
             <input
               required
               value={line1}
               onChange={(e) => setLine1(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+              className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-zinc-600">
+            <label className="mb-1 block text-xs font-medium text-gray-700">
               City
             </label>
             <input
               required
               value={city}
               onChange={(e) => setCity(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+              className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-zinc-600">
+            <label className="mb-1 block text-xs font-medium text-gray-700">
               Postcode
             </label>
             <input
               required
               value={postcode}
               onChange={(e) => setPostcode(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+              className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
             />
           </div>
           <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-semibold uppercase text-zinc-600">
+            <label className="mb-1 block text-xs font-medium text-gray-700">
               Country
             </label>
             <input
               required
               value={country}
               onChange={(e) => setCountry(e.target.value)}
-              className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm"
+              className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm"
             />
           </div>
         </div>
 
-        <div className="rounded-xl border border-zinc-200 bg-[#FAF9F5] p-4 text-xs text-zinc-600">
-          <p className="font-semibold text-zinc-900">
-            Transactional Single-Order Payment (No Subscription)
-          </p>
-          <p className="mt-1">
-            Receipt &amp; invoice emailed to <span className="font-mono">{customerEmail}</span>{" "}
-            in Xero-ready accounting structure. High-res server print files generate
-            immediately upon payment confirmation.
-          </p>
-        </div>
+        <p className="rounded-md bg-gray-50 p-3 text-xs text-gray-600">
+          One-time per-order payment (no subscription). Receipt sent to{" "}
+          <span className="font-medium text-gray-900">{customerEmail}</span>.
+        </p>
 
         <button
           type="submit"
           disabled={submitting}
-          className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#C84B1F] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#AD3D16] disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-md bg-[#B85D3B] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#9E4E30] disabled:opacity-50"
         >
           {submitting ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              Capturing order &amp; generating print files...
+              Processing order...
             </>
           ) : (
             <>
               <CreditCard className="h-4 w-4" />
-              Pay {formatCurrency(breakdown.totalIncVat)} &amp; Send to Print Floor
+              Pay {formatCurrency(breakdown.totalIncVat)} &amp; Place Order
             </>
           )}
         </button>
       </form>
 
-      <aside className="space-y-4 lg:col-span-5">
-        <div className="rounded-2xl border border-zinc-900 bg-zinc-950 p-6 text-zinc-100">
-          <p className="font-mono text-xs font-semibold uppercase tracking-wider text-[#E05A2B]">
-            Approved Proof Summary
-          </p>
-          <h3 className="mt-1 text-lg font-bold text-white">{designTitle}</h3>
-          <p className="font-mono text-xs text-zinc-400">
-            {productName} · {materialName} · {widthMm}×{heightMm}mm
+      <aside className="lg:col-span-5">
+        <div className="rounded-lg border border-gray-200 bg-gray-50 p-6">
+          <h3 className="text-base font-semibold text-gray-900">{designTitle}</h3>
+          <p className="mt-0.5 text-xs text-gray-600">
+            {productName} · {materialName} · {widthMm}×{heightMm} mm
           </p>
 
           <div
-            className="mt-4 overflow-hidden rounded-xl border border-zinc-800 bg-white p-3 [&_svg]:h-auto [&_svg]:w-full"
+            className="mt-4 overflow-hidden rounded-md border border-gray-200 bg-white p-3 [&_svg]:h-auto [&_svg]:w-full"
             dangerouslySetInnerHTML={{ __html: previewSvg }}
           />
 
-          <dl className="mt-5 space-y-2 border-t border-zinc-800 pt-4 font-mono text-xs">
-            <div className="flex justify-between text-zinc-400">
+          <dl className="mt-5 space-y-2 border-t border-gray-200 pt-4 text-sm">
+            <div className="flex justify-between text-gray-600">
               <dt>Quantity</dt>
-              <dd className="text-white">{breakdown.quantity} units</dd>
+              <dd className="font-medium text-gray-900">{breakdown.quantity} units</dd>
             </div>
             {breakdown.discountPercent > 0 && (
-              <div className="flex justify-between text-emerald-400">
+              <div className="flex justify-between text-emerald-700">
                 <dt>Volume Discount ({breakdown.discountPercent}%)</dt>
                 <dd>-{formatCurrency(breakdown.discountTotalExVat)}</dd>
               </div>
             )}
-            <div className="flex justify-between text-zinc-400">
+            <div className="flex justify-between text-gray-600">
               <dt>Subtotal (ex VAT)</dt>
-              <dd className="text-white">{formatCurrency(breakdown.subtotalExVat)}</dd>
+              <dd className="font-medium text-gray-900">
+                {formatCurrency(breakdown.subtotalExVat)}
+              </dd>
             </div>
-            <div className="flex justify-between text-zinc-400">
+            <div className="flex justify-between text-gray-600">
               <dt>VAT ({Math.round(breakdown.vatRate * 100)}%)</dt>
-              <dd className="text-white">{formatCurrency(breakdown.vatAmount)}</dd>
+              <dd className="font-medium text-gray-900">
+                {formatCurrency(breakdown.vatAmount)}
+              </dd>
             </div>
-            <div className="flex justify-between border-t border-zinc-800 pt-2 text-base font-bold text-white">
-              <dt>Total Payable</dt>
+            <div className="flex justify-between border-t border-gray-200 pt-2 text-base font-semibold text-gray-900">
+              <dt>Total (inc. VAT)</dt>
               <dd>{formatCurrency(breakdown.totalIncVat)}</dd>
             </div>
           </dl>
 
-          <div className="mt-4 flex items-center gap-2 font-mono text-[11px] text-emerald-400">
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            Approval Gate Verified ({proofVersion})
-          </div>
+          <p className="mt-4 flex items-center gap-1.5 text-xs text-emerald-700">
+            <CheckCircle2 className="h-4 w-4" />
+            Proof {proofVersion} verified for production
+          </p>
         </div>
       </aside>
     </div>

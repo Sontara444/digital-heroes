@@ -188,6 +188,7 @@ export interface CanvasElement {
   colorHex?: string;
   align?: "left" | "center" | "right";
   logoDataUrl?: string;
+  logoStoragePath?: string;
   xMm: number;
   yMm: number;
   widthMm: number;

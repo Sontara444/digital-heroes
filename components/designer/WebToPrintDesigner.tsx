@@ -32,6 +32,26 @@ import type {
 } from "@/types/domain";
 import { Badge } from "@/components/ui/Badge";
 
+export interface ProofState {
+  id: string;
+  versionNumber: number;
+  versionLabel: string;
+  status: "pending_review" | "changes_requested" | "approved";
+  previewSvg: string;
+  revisionNotes?: string | null;
+}
+
+export interface InitialSavedDesignData {
+  id: string;
+  title: string;
+  productSlug: string;
+  materialCode?: string;
+  orientation?: Orientation;
+  quantity?: number;
+  designState: DesignDocumentState;
+  proofs: ProofState[];
+}
+
 interface WebToPrintDesignerProps {
   bundles: ProductConfigurationBundle[];
   initialProductSlug?: string;
@@ -40,15 +60,7 @@ interface WebToPrintDesignerProps {
   initialOrientation?: Orientation;
   initialMaterialCode?: string;
   initialQuantity?: number;
-}
-
-interface ProofState {
-  id: string;
-  versionNumber: number;
-  versionLabel: string;
-  status: "pending_review" | "changes_requested" | "approved";
-  previewSvg: string;
-  revisionNotes?: string | null;
+  initialSavedDesign?: InitialSavedDesignData;
 }
 
 function buildInitialElements(
@@ -95,36 +107,61 @@ export function WebToPrintDesigner({
   initialOrientation,
   initialMaterialCode,
   initialQuantity,
+  initialSavedDesign,
 }: WebToPrintDesignerProps) {
   const initialBundle =
     bundles.find((b) => b.product.slug === initialProductSlug) ?? bundles[0];
+  const initialSchema = initialBundle.product.parameterSchema;
 
   const [selectedSlug, setSelectedSlug] = useState(initialBundle.product.slug);
   const bundle =
     bundles.find((b) => b.product.slug === selectedSlug) ?? bundles[0];
   const schema = bundle.product.parameterSchema;
 
-  const widthMm = Math.min(
-    schema.maxWidthMm,
-    Math.max(schema.minWidthMm, initialWidthMm ?? schema.defaultWidthMm),
+  const [widthMm, setWidthMm] = useState<number>(() =>
+    Math.min(
+      initialSchema.maxWidthMm,
+      Math.max(
+        initialSchema.minWidthMm,
+        initialWidthMm ?? initialSchema.defaultWidthMm,
+      ),
+    ),
   );
-  const heightMm = Math.min(
-    schema.maxHeightMm,
-    Math.max(schema.minHeightMm, initialHeightMm ?? schema.defaultHeightMm),
+  const [heightMm, setHeightMm] = useState<number>(() =>
+    Math.min(
+      initialSchema.maxHeightMm,
+      Math.max(
+        initialSchema.minHeightMm,
+        initialHeightMm ?? initialSchema.defaultHeightMm,
+      ),
+    ),
   );
-  const orientation =
-    initialOrientation && schema.allowedOrientations.includes(initialOrientation)
+  const [orientation, setOrientation] = useState<Orientation>(() =>
+    initialOrientation &&
+    initialSchema.allowedOrientations.includes(initialOrientation)
       ? initialOrientation
-      : schema.allowedOrientations[0] ?? "landscape";
-  const material =
-    bundle.materials.find((m) => m.code === initialMaterialCode) ??
-    bundle.materials[0];
-  const quantity = Math.max(
-    schema.minQuantity,
-    initialQuantity ?? Math.max(schema.minQuantity, 50),
+      : initialSchema.allowedOrientations[0] ?? "landscape",
+  );
+  const [materialCode, setMaterialCode] = useState<string>(
+    () =>
+      initialBundle.materials.find((m) => m.code === initialMaterialCode)?.code ??
+      initialBundle.materials[0]?.code ??
+      "std",
+  );
+  const [quantity, setQuantity] = useState<number>(() =>
+    Math.max(
+      initialSchema.minQuantity,
+      initialQuantity ?? Math.max(initialSchema.minQuantity, 50),
+    ),
   );
 
-  const marginMm = Math.min(10, Math.max(3, Math.round(Math.min(widthMm, heightMm) * 0.08)));
+  const material =
+    bundle.materials.find((m) => m.code === materialCode) ?? bundle.materials[0];
+
+  const marginMm = Math.min(
+    10,
+    Math.max(3, Math.round(Math.min(widthMm, heightMm) * 0.08)),
+  );
   const printAreaBounds: PrintAreaBounds = useMemo(
     () => ({
       xMm: marginMm,
@@ -135,35 +172,74 @@ export function WebToPrintDesigner({
     [marginMm, widthMm, heightMm],
   );
 
-  const [designTitle, setDesignTitle] = useState(`${bundle.product.name} Run`);
-  const [mode, setMode] = useState<"designer" | "upload">("designer");
+  const [designTitle, setDesignTitle] = useState(
+    initialSavedDesign?.title ?? `${initialBundle.product.name} Run`,
+  );
+  const [mode, setMode] = useState<"designer" | "upload">(
+    initialSavedDesign?.designState.mode ?? "designer",
+  );
   const [activeTab, setActiveTab] = useState<"edit" | "upload" | "csv" | "proof">(
-    "edit",
+    initialSavedDesign?.proofs?.some((p) => p.status === "changes_requested")
+      ? "edit"
+      : "edit",
   );
-  const [backgroundColorHex, setBackgroundColorHex] = useState("#FAF9F5");
-  const [elements, setElements] = useState<CanvasElement[]>(() =>
-    buildInitialElements(initialBundle, printAreaBounds),
+  const [backgroundColorHex, setBackgroundColorHex] = useState(
+    initialSavedDesign?.designState.backgroundColorHex ?? "#FAF9F5",
   );
+  const [elements, setElements] = useState<CanvasElement[]>(() => {
+    if (initialSavedDesign?.designState.elements?.length) {
+      return initialSavedDesign.designState.elements;
+    }
+    const initMargin = Math.min(
+      10,
+      Math.max(3, Math.round(Math.min(widthMm, heightMm) * 0.08)),
+    );
+    return buildInitialElements(initialBundle, {
+      xMm: initMargin,
+      yMm: initMargin,
+      widthMm: Math.max(10, widthMm - initMargin * 2),
+      heightMm: Math.max(10, heightMm - initMargin * 2),
+    });
+  });
   const [selectedElId, setSelectedElId] = useState<string | null>(
     elements[0]?.id ?? null,
   );
   const [showProofOverlay, setShowProofOverlay] = useState(false);
 
   // Finished artwork upload state
-  const [uploadedArtwork, setUploadedArtwork] =
-    useState<DesignDocumentState["uploadedArtwork"]>();
+  const [uploadedArtwork, setUploadedArtwork] = useState<
+    DesignDocumentState["uploadedArtwork"]
+  >(initialSavedDesign?.designState.uploadedArtwork);
 
   // CSV Variable-Data state
-  const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
-  const [csvRows, setCsvRows] = useState<Array<Record<string, string>>>([]);
-  const [csvFileName, setCsvFileName] = useState<string | null>(null);
-  const [csvStoragePath, setCsvStoragePath] = useState<string | null>(null);
-  const [columnMapping, setColumnMapping] = useState<Record<string, string>>({});
+  const [csvHeaders, setCsvHeaders] = useState<string[]>(() => {
+    const sample = initialSavedDesign?.designState.csvMerge?.sampleRows?.[0];
+    return sample ? Object.keys(sample) : [];
+  });
+  const [csvRows, setCsvRows] = useState<Array<Record<string, string>>>(
+    initialSavedDesign?.designState.csvMerge?.sampleRows ?? [],
+  );
+  const [csvFileName, setCsvFileName] = useState<string | null>(
+    initialSavedDesign?.designState.csvMerge?.fileName ?? null,
+  );
+  const [csvStoragePath, setCsvStoragePath] = useState<string | null>(
+    initialSavedDesign?.designState.csvMerge?.storagePath ?? null,
+  );
+  const [csvRowCount, setCsvRowCount] = useState<number>(
+    initialSavedDesign?.designState.csvMerge?.rowCount ?? 0,
+  );
+  const [columnMapping, setColumnMapping] = useState<Record<string, string>>(
+    initialSavedDesign?.designState.csvMerge?.columnMapping ?? {},
+  );
   const [previewRowIndex, setPreviewRowIndex] = useState(0);
 
   // Persistence & Proof versioning state
-  const [savedDesignId, setSavedDesignId] = useState<string | null>(null);
-  const [proofs, setProofs] = useState<ProofState[]>([]);
+  const [savedDesignId, setSavedDesignId] = useState<string | null>(
+    initialSavedDesign?.id ?? null,
+  );
+  const [proofs, setProofs] = useState<ProofState[]>(
+    initialSavedDesign?.proofs ?? [],
+  );
   const [revisionNoteInput, setRevisionNoteInput] = useState("");
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -181,9 +257,9 @@ export function WebToPrintDesigner({
   function switchProduct(slug: string) {
     const next = bundles.find((b) => b.product.slug === slug);
     if (!next) return;
-    setSelectedSlug(slug);
-    const w = next.product.parameterSchema.defaultWidthMm;
-    const h = next.product.parameterSchema.defaultHeightMm;
+    const nextSchema = next.product.parameterSchema;
+    const w = nextSchema.defaultWidthMm;
+    const h = nextSchema.defaultHeightMm;
     const m = Math.min(10, Math.max(3, Math.round(Math.min(w, h) * 0.08)));
     const nextBounds: PrintAreaBounds = {
       xMm: m,
@@ -192,6 +268,12 @@ export function WebToPrintDesigner({
       heightMm: Math.max(10, h - m * 2),
     };
     const nextEls = buildInitialElements(next, nextBounds);
+    setSelectedSlug(slug);
+    setWidthMm(w);
+    setHeightMm(h);
+    setOrientation(nextSchema.allowedOrientations[0] ?? "landscape");
+    setMaterialCode(next.materials[0]?.code ?? "std");
+    setQuantity(Math.max(nextSchema.minQuantity, 50));
     setElements(nextEls);
     setSelectedElId(nextEls[0]?.id ?? null);
     setDesignTitle(`${next.product.name} Run`);
@@ -256,26 +338,34 @@ export function WebToPrintDesigner({
       form.append("file", file);
       form.append("kind", "logo");
       const res = await fetch("/api/assets/upload", { method: "POST", body: form });
-      const data = (await res.json()) as { dataUrl?: string; error?: string };
+      const data = (await res.json()) as {
+        dataUrl?: string;
+        storagePath?: string;
+        error?: string;
+      };
       if (!res.ok || !data.dataUrl) {
-        // Fallback local FileReader for unauthenticated visitor preview
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === "string") {
-            placeLogoElement(reader.result);
-          }
-        };
-        reader.readAsDataURL(file);
+        if (res.status === 401) {
+          // Allow unauthenticated visitor preview via local FileReader
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === "string") {
+              placeLogoElement(reader.result);
+            }
+          };
+          reader.readAsDataURL(file);
+          return;
+        }
+        setErrorMessage(data.error ?? "Logo upload failed.");
         return;
       }
-      placeLogoElement(data.dataUrl);
+      placeLogoElement(data.dataUrl, data.storagePath);
     } finally {
       setBusyAction(null);
       e.target.value = "";
     }
   }
 
-  function placeLogoElement(dataUrl: string) {
+  function placeLogoElement(dataUrl: string, storagePath?: string) {
     const side = Math.min(
       32,
       printAreaBounds.widthMm * 0.4,
@@ -286,6 +376,7 @@ export function WebToPrintDesigner({
         id: `logo-${Date.now()}`,
         kind: "logo",
         logoDataUrl: dataUrl,
+        logoStoragePath: storagePath,
         xMm: printAreaBounds.xMm + 3,
         yMm: printAreaBounds.yMm + 3,
         widthMm: side,
@@ -358,12 +449,21 @@ export function WebToPrintDesigner({
       form.append("file", file);
       form.append("kind", "csv_data");
       const res = await fetch("/api/assets/upload", { method: "POST", body: form });
-      const data = (await res.json()) as { storagePath?: string };
+      const data = (await res.json()) as {
+        storagePath?: string;
+        rowCount?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        setErrorMessage(data.error ?? "Failed to upload CSV file.");
+        return;
+      }
 
       setCsvFileName(file.name);
       setCsvStoragePath(data.storagePath ?? `local/${file.name}`);
       setCsvHeaders(headers);
-      setCsvRows(parsed.data);
+      setCsvRows(parsed.data.slice(0, 50));
+      setCsvRowCount(data.rowCount ?? parsed.data.length);
       setPreviewRowIndex(0);
 
       // Auto-map matching placeholder keys
@@ -397,6 +497,7 @@ export function WebToPrintDesigner({
     setCsvStoragePath("sample/sample-race-entries.csv");
     setCsvHeaders(headers);
     setCsvRows(sampleRows);
+    setCsvRowCount(sampleRows.length);
     setPreviewRowIndex(0);
     const autoMap: Record<string, string> = {};
     for (const el of elements) {
@@ -438,9 +539,9 @@ export function WebToPrintDesigner({
           ? {
               fileName: csvFileName,
               storagePath: csvStoragePath ?? `local/${csvFileName}`,
-              rowCount: csvRows.length,
+              rowCount: csvRowCount || csvRows.length,
               columnMapping,
-              sampleRows: csvRows.slice(0, 200),
+              sampleRows: csvRows.slice(0, 50),
             }
           : undefined,
     }),
@@ -456,6 +557,7 @@ export function WebToPrintDesigner({
       uploadedArtwork,
       csvFileName,
       csvRows,
+      csvRowCount,
       csvStoragePath,
       columnMapping,
     ],
@@ -666,13 +768,13 @@ export function WebToPrintDesigner({
   return (
     <div className="space-y-6">
       {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#DCD7CC] bg-[#FAF9F5] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
         <div className="flex flex-wrap items-center gap-3">
           <select
             aria-label="Select product"
             value={bundle.product.slug}
             onChange={(e) => switchProduct(e.target.value)}
-            className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-semibold text-zinc-950"
+            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900"
           >
             {bundles.map((b) => (
               <option key={b.product.id} value={b.product.slug}>
@@ -686,7 +788,7 @@ export function WebToPrintDesigner({
             value={designTitle}
             onChange={(e) => setDesignTitle(e.target.value)}
             aria-label="Design title"
-            className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-900"
+            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900"
           />
 
           <Badge tone="neutral">
@@ -699,21 +801,21 @@ export function WebToPrintDesigner({
           <button
             type="button"
             onClick={() => setShowProofOverlay((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium transition-colors ${
               showProofOverlay
-                ? "border-zinc-950 bg-zinc-950 text-white"
-                : "border-zinc-300 bg-white text-zinc-800 hover:border-zinc-950"
+                ? "border-gray-900 bg-gray-900 text-white"
+                : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
             }`}
           >
             <Eye className="h-3.5 w-3.5" />
-            {showProofOverlay ? "Editing Guides" : "Real-Time Proof Preview"}
+            {showProofOverlay ? "Editing Guides" : "Preview Proof"}
           </button>
 
           <button
             type="button"
             onClick={saveDesignAndGenerateProof}
             disabled={Boolean(busyAction)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#C84B1F] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#AD3D16] disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#B85D3B] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#9E4E30] disabled:opacity-50"
           >
             <Save className="h-3.5 w-3.5" />
             {busyAction ? busyAction : "Save & Generate Proof"}
@@ -724,7 +826,7 @@ export function WebToPrintDesigner({
       {errorMessage && (
         <div
           role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+          className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
         >
           {errorMessage}
         </div>
@@ -732,7 +834,7 @@ export function WebToPrintDesigner({
       {statusMessage && (
         <div
           role="status"
-          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+          className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
         >
           {statusMessage}
         </div>
@@ -742,7 +844,7 @@ export function WebToPrintDesigner({
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Interactive Constrained Canvas / Live Proof */}
         <div className="lg:col-span-7">
-          <div className="rounded-2xl border border-[#DCD7CC] bg-white p-5">
+          <div className="rounded-lg border border-gray-200 bg-white p-5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 font-mono text-zinc-600">
                 <Lock className="h-3.5 w-3.5 text-[#C84B1F]" />
@@ -1257,7 +1359,7 @@ export function WebToPrintDesigner({
               {csvHeaders.length > 0 && (
                 <div className="space-y-2 border-t border-zinc-100 pt-3">
                   <p className="font-mono text-xs font-semibold text-zinc-700">
-                    Map CSV Columns ({csvRows.length} rows):
+                    Map CSV Columns ({csvRowCount || csvRows.length} total rows):
                   </p>
                   {elements
                     .filter((el) => el.placeholderKey)
@@ -1388,26 +1490,26 @@ export function WebToPrintDesigner({
           )}
 
           {/* Checkout Gate Card */}
-          <div className="rounded-2xl border border-zinc-900 bg-zinc-950 p-5 text-zinc-100">
+          <div className="rounded-lg border border-gray-200 bg-gray-50 p-5">
             <div className="flex items-center justify-between">
-              <span className="font-mono text-xs uppercase tracking-wider text-zinc-400">
+              <span className="text-xs font-medium text-gray-600">
                 Order Total ({quantity} units)
               </span>
-              <span className="font-mono text-lg font-extrabold text-white">
+              <span className="text-lg font-semibold text-gray-900">
                 {formatCurrency(priceBreakdown.totalIncVat)}
               </span>
             </div>
-            <p className="mt-1 font-mono text-[11px] text-zinc-400">
+            <p className="mt-1 text-xs text-gray-500">
               {approvedProof
-                ? `Proof ${approvedProof.versionLabel} approved — Approval Gate unlocked.`
-                : "Approval Gate: approve a proof version to unlock checkout & print files."}
+                ? `Proof ${approvedProof.versionLabel} approved — ready for checkout.`
+                : "Approve a proof version to unlock checkout and print files."}
             </p>
             {approvedProof && savedDesignId ? (
               <Link
                 href={`/checkout?designId=${savedDesignId}&proofId=${approvedProof.id}&qty=${quantity}&mat=${encodeURIComponent(
                   material?.code ?? "std",
                 )}&w=${widthMm}&h=${heightMm}`}
-                className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-[#C84B1F] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#AD3D16]"
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-md bg-[#B85D3B] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#9E4E30]"
               >
                 Proceed to Checkout
                 <ArrowRight className="h-4 w-4" />
@@ -1416,7 +1518,7 @@ export function WebToPrintDesigner({
               <button
                 type="button"
                 disabled
-                className="mt-4 flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-lg bg-zinc-800 px-4 py-2.5 text-xs font-semibold text-zinc-400"
+                className="mt-4 flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-md border border-gray-200 bg-white px-4 py-2.5 text-xs font-medium text-gray-400"
               >
                 <Lock className="h-3.5 w-3.5" />
                 Approve Proof to Unlock Checkout

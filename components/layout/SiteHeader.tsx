@@ -1,6 +1,5 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { Layers, Printer } from "lucide-react";
 import { getCurrentSession } from "@/lib/auth/session";
 import { MobileNavMenu } from "@/components/layout/MobileNavMenu";
 
@@ -11,29 +10,28 @@ async function HeaderAccountActions() {
 
   return (
     <>
-      <div className="hidden items-center gap-3 md:flex">
+      <div className="hidden items-center gap-4 md:flex">
         {role === "visitor" ? (
           <>
             <Link
               href="/login"
-              className="rounded-lg px-3 py-2 text-sm font-semibold text-zinc-700 transition hover:text-zinc-950"
+              className="text-sm font-medium text-gray-700 hover:text-gray-900"
             >
               Sign in
             </Link>
             <Link
               href="/signup"
-              className="rounded-lg bg-[#C84B1F] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#AD3D16]"
+              className="rounded-md bg-[#B85D3B] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#9E4E30]"
             >
-              Start Account
+              Sign up
             </Link>
           </>
         ) : (
           <Link
             href={role === "admin" ? "/admin" : "/dashboard"}
-            className="inline-flex items-center gap-2 rounded-lg bg-zinc-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-zinc-800"
+            className="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-gray-800"
           >
-            <Layers className="h-4 w-4 text-[#E05A2B]" />
-            {role === "admin" ? "Production Console" : "My Dashboard"}
+            {role === "admin" ? "Admin Console" : "Dashboard"}
           </Link>
         )}
       </div>
@@ -44,41 +42,29 @@ async function HeaderAccountActions() {
 
 export function SiteHeader() {
   return (
-    <header className="sticky top-0 z-30 border-b border-[#DCD7CC] bg-[#FAF9F5]/95 backdrop-blur">
-      <div className="relative mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-        <Link href="/" className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-950 text-white">
-            <Printer className="h-4 w-4 text-[#E05A2B]" />
-          </span>
-          <div className="leading-none">
-            <span className="block text-sm font-extrabold tracking-tight text-zinc-950">
-              DIGITAL HEROES
-            </span>
-            <span className="block font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-500">
-              6-Division Print Lab
-            </span>
-          </div>
+    <header className="sticky top-0 z-30 border-b border-gray-200 bg-white">
+      <div className="relative mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
+        <Link href="/" className="text-lg font-semibold tracking-tight text-gray-900">
+          Digital Heroes
         </Link>
 
-        <nav className="hidden items-center gap-7 text-sm font-semibold text-zinc-700 md:flex">
-          <Link href="/#divisions" className="transition hover:text-zinc-950">
+        <nav className="hidden items-center gap-7 text-sm font-medium text-gray-600 md:flex">
+          <Link href="/#divisions" className="hover:text-gray-900">
             Divisions
           </Link>
-          <Link href="/configure" className="transition hover:text-zinc-950">
-            Instant Price
+          <Link href="/configure" className="hover:text-gray-900">
+            Pricing Calculator
           </Link>
-          <Link href="/designer" className="transition hover:text-zinc-950">
+          <Link href="/designer" className="hover:text-gray-900">
             Designer
           </Link>
-          <Link href="/gallery" className="transition hover:text-zinc-950">
-            Work Gallery
+          <Link href="/gallery" className="hover:text-gray-900">
+            Gallery
           </Link>
         </nav>
 
         <Suspense
-          fallback={
-            <div className="h-9 w-28 animate-pulse rounded-lg bg-zinc-200" />
-          }
+          fallback={<div className="h-9 w-24 animate-pulse rounded-md bg-gray-100" />}
         >
           <HeaderAccountActions />
         </Suspense>

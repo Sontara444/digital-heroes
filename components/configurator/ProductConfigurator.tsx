@@ -2,14 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import {
-  ArrowRight,
-  BookmarkCheck,
-  Calculator,
-  Check,
-  Layers,
-  Sparkles,
-} from "lucide-react";
+import { ArrowRight, BookmarkCheck, Check } from "lucide-react";
 import {
   calculateConfigurationPrice,
   formatCurrency,
@@ -133,8 +126,8 @@ export function ProductConfigurator({
       } else {
         setQuoteStatus(
           data.saved
-            ? "Quote saved to your account!"
-            : "Price verified! Apply Part 2 SQL to persist quotes in Supabase.",
+            ? "Quote saved to your account."
+            : "Price verified.",
         );
       }
     } catch {
@@ -146,17 +139,11 @@ export function ProductConfigurator({
 
   return (
     <div className="grid gap-8 lg:grid-cols-12">
-      {/* Left: Dynamic Parameters */}
       <div className="space-y-6 lg:col-span-7">
-        {/* Product Selector */}
-        <section className="rounded-2xl border border-[#DCD7CC] bg-[#FAF9F5] p-6">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-900">
-              1. Select Product Family
-            </h2>
-            <Badge tone="neutral">{bundle.division?.name ?? "Division"}</Badge>
-          </div>
-          <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
+        {/* Product */}
+        <section className="rounded-lg border border-gray-200 bg-white p-6">
+          <h2 className="text-sm font-semibold text-gray-900">1. Select Product</h2>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {bundles.map((item) => {
               const active = item.product.slug === bundle.product.slug;
               return (
@@ -164,16 +151,16 @@ export function ProductConfigurator({
                   key={item.product.id}
                   type="button"
                   onClick={() => handleProductChange(item.product.slug)}
-                  className={`rounded-xl border p-3.5 text-left transition ${
+                  className={`rounded-md border p-3.5 text-left transition-colors ${
                     active
-                      ? "border-[#C84B1F] bg-white ring-1 ring-[#C84B1F]"
-                      : "border-[#DCD7CC] bg-white hover:border-zinc-950"
+                      ? "border-[#B85D3B] bg-orange-50/40"
+                      : "border-gray-200 bg-white hover:bg-gray-50"
                   }`}
                 >
-                  <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#C84B1F]">
+                  <p className="text-xs font-medium text-[#B85D3B]">
                     {item.division?.name}
                   </p>
-                  <p className="mt-1 text-sm font-bold text-zinc-950">
+                  <p className="mt-0.5 text-sm font-semibold text-gray-900">
                     {item.product.name}
                   </p>
                 </button>
@@ -182,29 +169,24 @@ export function ProductConfigurator({
           </div>
         </section>
 
-        {/* Dynamic Sizing & Orientation */}
-        <section className="rounded-2xl border border-[#DCD7CC] bg-[#FAF9F5] p-6">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-900">
-            2. Dynamic Sizing &amp; Orientation
+        {/* Dimensions & Orientation */}
+        <section className="rounded-lg border border-gray-200 bg-white p-6">
+          <h2 className="text-sm font-semibold text-gray-900">
+            2. Size &amp; Orientation
           </h2>
-          <p className="mt-1 text-xs text-zinc-600">
-            Enter exact cut dimensions in millimetres — calculated dynamically with no
-            pre-listed SKUs.
-          </p>
-
           <div className="mt-4 flex flex-wrap gap-2">
             {schema.allowedOrientations.map((ori) => (
               <button
                 key={ori}
                 type="button"
                 onClick={() => handleOrientationChange(ori)}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold capitalize transition ${
+                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
                   orientation === ori
-                    ? "border-zinc-950 bg-zinc-950 text-white"
-                    : "border-[#DCD7CC] bg-white text-zinc-700 hover:border-zinc-950"
+                    ? "border-gray-900 bg-gray-900 text-white"
+                    : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
                 }`}
               >
-                {orientation === ori && <Check className="h-3.5 w-3.5 text-[#E05A2B]" />}
+                {orientation === ori && <Check className="h-3.5 w-3.5" />}
                 {ori}
               </button>
             ))}
@@ -214,10 +196,10 @@ export function ProductConfigurator({
             <div>
               <label
                 htmlFor="cfg-width"
-                className="mb-1.5 flex items-center justify-between text-xs font-semibold text-zinc-700"
+                className="mb-1 flex items-center justify-between text-xs font-medium text-gray-700"
               >
                 <span>Width (mm)</span>
-                <span className="font-mono text-[11px] text-zinc-500">
+                <span className="text-gray-500">
                   {schema.minWidthMm}–{schema.maxWidthMm} mm
                 </span>
               </label>
@@ -228,17 +210,17 @@ export function ProductConfigurator({
                 max={schema.maxWidthMm}
                 value={widthMm}
                 onChange={(e) => setWidthMm(Number(e.target.value))}
-                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 font-mono text-sm font-semibold text-zinc-950 outline-none focus:border-[#C84B1F]"
+                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 outline-none focus:border-[#B85D3B]"
               />
             </div>
 
             <div>
               <label
                 htmlFor="cfg-height"
-                className="mb-1.5 flex items-center justify-between text-xs font-semibold text-zinc-700"
+                className="mb-1 flex items-center justify-between text-xs font-medium text-gray-700"
               >
                 <span>Height (mm)</span>
-                <span className="font-mono text-[11px] text-zinc-500">
+                <span className="text-gray-500">
                   {schema.minHeightMm}–{schema.maxHeightMm} mm
                 </span>
               </label>
@@ -249,15 +231,15 @@ export function ProductConfigurator({
                 max={schema.maxHeightMm}
                 value={heightMm}
                 onChange={(e) => setHeightMm(Number(e.target.value))}
-                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 font-mono text-sm font-semibold text-zinc-950 outline-none focus:border-[#C84B1F]"
+                className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 outline-none focus:border-[#B85D3B]"
               />
             </div>
           </div>
         </section>
 
         {/* Material & Quantity */}
-        <section className="rounded-2xl border border-[#DCD7CC] bg-[#FAF9F5] p-6">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-900">
+        <section className="rounded-lg border border-gray-200 bg-white p-6">
+          <h2 className="text-sm font-semibold text-gray-900">
             3. Material &amp; Quantity
           </h2>
 
@@ -269,15 +251,15 @@ export function ProductConfigurator({
                   key={mat.id}
                   type="button"
                   onClick={() => setMaterialCode(mat.code)}
-                  className={`flex items-center justify-between rounded-xl border p-3.5 text-left transition ${
+                  className={`flex items-center justify-between rounded-md border p-3.5 text-left transition-colors ${
                     selected
-                      ? "border-[#C84B1F] bg-white ring-1 ring-[#C84B1F]"
-                      : "border-[#DCD7CC] bg-white hover:border-zinc-950"
+                      ? "border-[#B85D3B] bg-orange-50/40"
+                      : "border-gray-200 bg-white hover:bg-gray-50"
                   }`}
                 >
                   <div>
-                    <p className="text-sm font-bold text-zinc-950">{mat.name}</p>
-                    <p className="font-mono text-xs text-zinc-500">
+                    <p className="text-sm font-medium text-gray-900">{mat.name}</p>
+                    <p className="text-xs text-gray-500">
                       {mat.finish} · {mat.thicknessLabel}
                     </p>
                   </div>
@@ -294,11 +276,11 @@ export function ProductConfigurator({
           <div className="mt-5">
             <label
               htmlFor="cfg-qty"
-              className="mb-1.5 flex items-center justify-between text-xs font-semibold text-zinc-700"
+              className="mb-1.5 flex items-center justify-between text-xs font-medium text-gray-700"
             >
               <span>Quantity (Units)</span>
-              <span className="font-mono text-[11px] text-zinc-500">
-                Min {schema.minQuantity} · Volume discount starts at 100+
+              <span className="text-gray-500">
+                Min {schema.minQuantity} · Discount from 100+
               </span>
             </label>
             <div className="flex flex-wrap gap-2">
@@ -308,7 +290,7 @@ export function ProductConfigurator({
                 min={schema.minQuantity}
                 value={quantity}
                 onChange={(e) => setQuantity(Number(e.target.value))}
-                className="w-36 rounded-lg border border-zinc-300 bg-white px-3 py-2.5 font-mono text-sm font-bold text-zinc-950 outline-none focus:border-[#C84B1F]"
+                className="w-32 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 outline-none focus:border-[#B85D3B]"
               />
               {[25, 50, 100, 250, 500]
                 .filter((q) => q >= schema.minQuantity)
@@ -317,34 +299,32 @@ export function ProductConfigurator({
                     key={preset}
                     type="button"
                     onClick={() => setQuantity(preset)}
-                    className={`rounded-lg border px-3 py-2 font-mono text-xs font-semibold transition ${
+                    className={`rounded-md border px-3 py-2 text-xs font-medium transition-colors ${
                       quantity === preset
-                        ? "border-zinc-950 bg-zinc-950 text-white"
-                        : "border-[#DCD7CC] bg-white text-zinc-700 hover:border-zinc-950"
+                        ? "border-gray-900 bg-gray-900 text-white"
+                        : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
                     }`}
                   >
                     {preset}
-                    {preset >= 100 ? " ★" : ""}
                   </button>
                 ))}
             </div>
           </div>
 
-          {/* Automatic Volume Discount Tier Strip */}
-          <div className="mt-5 grid grid-cols-3 gap-2">
+          <div className="mt-4 grid grid-cols-3 gap-2">
             {bundle.discountTiers.map((tier) => {
               const unlocked = quantity >= tier.minQuantity;
               return (
                 <div
                   key={tier.id}
-                  className={`rounded-lg border p-2.5 text-center font-mono text-xs ${
+                  className={`rounded-md border p-2.5 text-center text-xs ${
                     unlocked
-                      ? "border-emerald-300 bg-emerald-50 text-emerald-900"
-                      : "border-[#DCD7CC] bg-white text-zinc-500"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-gray-200 bg-gray-50 text-gray-500"
                   }`}
                 >
-                  <p className="font-bold">{tier.minQuantity}+ units</p>
-                  <p className="text-[11px]">{tier.discountPercent}% OFF</p>
+                  <p className="font-semibold">{tier.minQuantity}+ units</p>
+                  <p>{tier.discountPercent}% off</p>
                 </div>
               );
             })}
@@ -352,17 +332,12 @@ export function ProductConfigurator({
         </section>
       </div>
 
-      {/* Right: Sticky Live Price Summary */}
+      {/* Price Summary */}
       <aside className="lg:col-span-5">
-        <div className="sticky top-24 rounded-2xl border border-zinc-900 bg-zinc-950 p-6 text-zinc-100 shadow-lg">
-          <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
-            <div className="flex items-center gap-2">
-              <Calculator className="h-4 w-4 text-[#E05A2B]" />
-              <span className="font-mono text-xs font-semibold uppercase tracking-[0.18em] text-[#E05A2B]">
-                Instant Live Price
-              </span>
-            </div>
-            <span className="font-mono text-xs text-zinc-400">
+        <div className="sticky top-24 rounded-lg border border-gray-200 bg-gray-50 p-6">
+          <div className="flex items-center justify-between border-b border-gray-200 pb-4">
+            <h2 className="text-base font-semibold text-gray-900">Price Summary</h2>
+            <span className="text-xs text-gray-500">
               {schema.targetDpi} DPI · {schema.defaultBleedMm}mm bleed
             </span>
           </div>
@@ -370,77 +345,69 @@ export function ProductConfigurator({
           {!validation.valid && (
             <div
               role="alert"
-              className="mt-4 rounded-lg border border-red-500/40 bg-red-950/60 px-3.5 py-2.5 text-xs text-red-200"
+              className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
             >
               {validation.error}
             </div>
           )}
 
           <div className="mt-5">
-            <p className="font-mono text-xs uppercase tracking-wider text-zinc-400">
-              Total (VAT Inclusive)
-            </p>
+            <p className="text-xs text-gray-500">Total (VAT inclusive)</p>
             <div className="mt-1 flex items-baseline justify-between gap-2">
-              <p className="font-mono text-4xl font-extrabold text-white">
+              <p className="text-3xl font-semibold text-gray-900">
                 {formatCurrency(breakdown.totalIncVat)}
               </p>
-              <p className="font-mono text-sm text-[#E05A2B]">
+              <p className="text-xs font-medium text-[#B85D3B]">
                 {formatCurrency(breakdown.unitPriceIncVat)} / unit inc. VAT
               </p>
             </div>
           </div>
 
-          {breakdown.discountPercent > 0 ? (
-            <div className="mt-4 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-3.5 py-2 text-xs text-emerald-200">
-              <Sparkles className="h-4 w-4 shrink-0 text-emerald-400" />
-              <span>
-                Automatic <strong>{breakdown.discountPercent}% volume discount</strong>{" "}
-                applied ({breakdown.discountTierMinQty}+ units tier) — saving{" "}
-                {formatCurrency(breakdown.discountTotalExVat)} ex VAT.
-              </span>
+          {breakdown.discountPercent > 0 && (
+            <div className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+              Volume discount applied ({breakdown.discountPercent}% off) — saving{" "}
+              {formatCurrency(breakdown.discountTotalExVat)} ex VAT.
             </div>
-          ) : (
-            <p className="mt-4 font-mono text-xs text-zinc-400">
-              Tip: Order {bundle.discountTiers[0]?.minQuantity ?? 100}+ units to unlock{" "}
-              {bundle.discountTiers[0]?.discountPercent ?? 12}% automatic volume savings.
-            </p>
           )}
 
-          <dl className="mt-6 space-y-2.5 border-t border-zinc-800 pt-4 font-mono text-xs">
-            <div className="flex justify-between text-zinc-400">
-              <dt>Configured Size</dt>
-              <dd className="text-zinc-100">
+          <dl className="mt-5 space-y-2 border-t border-gray-200 pt-4 text-sm">
+            <div className="flex justify-between text-gray-600">
+              <dt>Dimensions</dt>
+              <dd className="font-medium text-gray-900">
                 {breakdown.widthMm} × {breakdown.heightMm} mm ({breakdown.areaSqCm} cm²)
               </dd>
             </div>
-            <div className="flex justify-between text-zinc-400">
-              <dt>Per-Unit (ex VAT)</dt>
-              <dd className="text-zinc-100">
+            <div className="flex justify-between text-gray-600">
+              <dt>Per unit (ex VAT)</dt>
+              <dd className="font-medium text-gray-900">
                 {formatCurrency(breakdown.unitPriceExVatAfterDiscount)} ×{" "}
                 {breakdown.quantity}
               </dd>
             </div>
-            <div className="flex justify-between text-zinc-400">
+            <div className="flex justify-between text-gray-600">
               <dt>Subtotal (ex VAT)</dt>
-              <dd className="text-zinc-100">{formatCurrency(breakdown.subtotalExVat)}</dd>
+              <dd className="font-medium text-gray-900">
+                {formatCurrency(breakdown.subtotalExVat)}
+              </dd>
             </div>
-            <div className="flex justify-between text-zinc-400">
+            <div className="flex justify-between text-gray-600">
               <dt>VAT ({Math.round(breakdown.vatRate * 100)}%)</dt>
-              <dd className="text-zinc-100">{formatCurrency(breakdown.vatAmount)}</dd>
+              <dd className="font-medium text-gray-900">
+                {formatCurrency(breakdown.vatAmount)}
+              </dd>
             </div>
-            <div className="flex justify-between border-t border-zinc-800 pt-2.5 text-sm font-bold text-white">
-              <dt>Total Payable (inc. VAT)</dt>
+            <div className="flex justify-between border-t border-gray-200 pt-2 text-base font-semibold text-gray-900">
+              <dt>Total (inc. VAT)</dt>
               <dd>{formatCurrency(breakdown.totalIncVat)}</dd>
             </div>
           </dl>
 
-          <div className="mt-6 space-y-3">
+          <div className="mt-6 space-y-2.5">
             <Link
               href={validation.valid ? designerHref : "#"}
               aria-disabled={!validation.valid}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#C84B1F] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#AD3D16]"
+              className="flex w-full items-center justify-center gap-2 rounded-md bg-[#B85D3B] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#9E4E30]"
             >
-              <Layers className="h-4 w-4" />
               Design Artwork or Upload Files
               <ArrowRight className="h-4 w-4" />
             </Link>
@@ -449,16 +416,14 @@ export function ProductConfigurator({
               type="button"
               onClick={handleSaveQuote}
               disabled={!validation.valid || savingQuote}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-zinc-200 transition hover:border-zinc-500 disabled:opacity-50"
+              className="flex w-full items-center justify-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
             >
-              <BookmarkCheck className="h-4 w-4 text-[#E05A2B]" />
-              {savingQuote ? "Saving Quote..." : "Save Configuration as Quote"}
+              <BookmarkCheck className="h-4 w-4" />
+              {savingQuote ? "Saving Quote..." : "Save Quote"}
             </button>
 
             {quoteStatus && (
-              <p className="rounded-lg bg-zinc-900 px-3 py-2 text-center font-mono text-xs text-zinc-300">
-                {quoteStatus}
-              </p>
+              <p className="text-center text-xs text-gray-600">{quoteStatus}</p>
             )}
           </div>
         </div>
