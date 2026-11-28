@@ -1,0 +1,329 @@
+import Stripe from "stripe";
+import type { SessionContext } from "@/lib/auth/session";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import {
+  calculateConfigurationPrice,
+  validateConfigurationDimensions,
+} from "@/lib/domain/pricing";
+import { getAllConfigurationBundles } from "@/lib/services/pricing-catalogue";
+import { buildXeroInvoicePayload } from "@/lib/services/accounting";
+import { executeServerPrintJob } from "@/lib/services/print-engine";
+import { sendTransactionalEmail } from "@/lib/services/email";
+
+export interface ShippingAddress {
+  fullName: string;
+  company?: string;
+  line1: string;
+  city: string;
+  postcode: string;
+  country: string;
+}
+
+export interface PlaceOrderInput {
+  designId: string;
+  proofId: string;
+  materialCode?: string;
+  widthMm: number;
+  heightMm: number;
+  quantity: number;
+  shippingAddress: ShippingAddress;
+  /** Set when the order is a one-click reorder of a previous order. */
+  reorderOf?: { orderNumber: string } | null;
+}
+
+export type PlaceOrderResult =
+  | { ok: false; status: number; error: string }
+  | {
+      ok: true;
+      body:
+        | { mode: "stripe"; checkoutUrl: string | null; orderNumber: string }
+        | {
+            mode: "sandbox_test";
+            orderId: string;
+            orderNumber: string;
+            invoiceNumber: string;
+            printEngine: Awaited<ReturnType<typeof executeServerPrintJob>>;
+          };
+    };
+
+function generateOrderNumber(): string {
+  const datePart = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `DH-${datePart}-${rand}`;
+}
+
+/**
+ * Single authoritative order-placement path (PRD §05, §07, §08, §09).
+ *
+ * Used by both `/api/checkout` and one-click reorder so every order:
+ *  - passes the proof approval gate,
+ *  - is re-priced server-side from the live pricing rules (never trusting old totals),
+ *  - goes through the same payment step (Stripe Checkout when configured,
+ *    otherwise the documented `sandbox_test` evaluation mode).
+ */
+export async function placeOrder(options: {
+  session: SessionContext;
+  origin: string;
+  input: PlaceOrderInput;
+}): Promise<PlaceOrderResult> {
+  const { session, origin, input } = options;
+  const admin = createSupabaseAdminClient();
+  const isReorder = Boolean(input.reorderOf);
+
+  // 1. Load saved design & verify ownership
+  const { data: design, error: designErr } = await admin
+    .from("saved_designs")
+    .select("id, user_id, product_id, title, configuration_snapshot")
+    .eq("id", input.designId)
+    .single();
+
+  if (designErr || !design || design.user_id !== session.userId) {
+    return { ok: false, status: 404, error: "Saved design not found for your account." };
+  }
+
+  // 2. Enforce Proof Approval Gate (PRD §08)
+  const { data: proof, error: proofErr } = await admin
+    .from("proofs")
+    .select("id, saved_design_id, user_id, status, version_label")
+    .eq("id", input.proofId)
+    .single();
+
+  if (
+    proofErr ||
+    !proof ||
+    proof.saved_design_id !== design.id ||
+    proof.status !== "approved"
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        "Approval gate locked: you must approve the active proof version before checkout.",
+    };
+  }
+
+  // 3. Authoritative server-side price + VAT calculation (always current pricing rules)
+  const bundles = await getAllConfigurationBundles();
+  const bundle = bundles.find((b) => b.product.id === design.product_id);
+  if (!bundle) {
+    return { ok: false, status: 400, error: "Product configuration invalid." };
+  }
+
+  const dimCheck = validateConfigurationDimensions(
+    bundle.product.parameterSchema,
+    input.widthMm,
+    input.heightMm,
+    input.quantity,
+  );
+  if (!dimCheck.valid) {
+    return { ok: false, status: 400, error: dimCheck.error };
+  }
+
+  const material =
+    bundle.materials.find((m) => m.code === input.materialCode) ?? bundle.materials[0];
+
+  const breakdown = calculateConfigurationPrice({
+    parameterSchema: bundle.product.parameterSchema,
+    pricingRule: bundle.pricingRule,
+    discountTiers: bundle.discountTiers,
+    materialMultiplier: material?.costMultiplier ?? 1,
+    widthMm: input.widthMm,
+    heightMm: input.heightMm,
+    quantity: input.quantity,
+  });
+
+  const orderNumber = generateOrderNumber();
+  const invoiceNumber = `INV-${orderNumber}`;
+  const issuedAtIso = new Date().toISOString();
+  const reorderPrefix = input.reorderOf ? `Reorder of ${input.reorderOf.orderNumber}: ` : "";
+
+  const xeroPayload = buildXeroInvoicePayload({
+    invoiceNumber,
+    orderNumber,
+    customerName: session.profile.fullName ?? input.shippingAddress.fullName,
+    customerEmail: session.email,
+    currency: "GBP",
+    itemDescription: `${reorderPrefix}${bundle.product.name} (${input.widthMm}x${input.heightMm}mm, ${material?.name ?? "Standard"}) — Proof ${proof.version_label}`,
+    quantity: breakdown.quantity,
+    unitPriceExVat: breakdown.unitPriceExVatAfterDiscount,
+    discountPercent: breakdown.discountPercent,
+    subtotalExVat: breakdown.subtotalExVat,
+    vatAmount: breakdown.vatAmount,
+    totalIncVat: breakdown.totalIncVat,
+    issuedAtIso,
+  });
+
+  // 4. Create order
+  const stripeKey = process.env.STRIPE_SECRET_KEY;
+  const isLiveStripe = Boolean(stripeKey && stripeKey.startsWith("sk_"));
+
+  const { data: order, error: orderErr } = await admin
+    .from("orders")
+    .insert({
+      order_number: orderNumber,
+      user_id: session.userId,
+      organization_id: session.profile.organizationId,
+      pipeline_stage: isLiveStripe ? "ORDER" : "PRODUCTION",
+      subtotal_ex_vat: breakdown.subtotalExVat,
+      discount_total: breakdown.discountTotalExVat,
+      vat_total: breakdown.vatAmount,
+      total_inc_vat: breakdown.totalIncVat,
+      currency: "GBP",
+      shipping_address: input.shippingAddress,
+      files_unlocked: false,
+      xero_export_payload: xeroPayload,
+    })
+    .select("id, order_number")
+    .single();
+
+  if (orderErr || !order) {
+    return { ok: false, status: 400, error: orderErr?.message ?? "Failed to create order." };
+  }
+
+  const { data: orderItem, error: itemErr } = await admin
+    .from("order_items")
+    .insert({
+      order_id: order.id,
+      product_id: bundle.product.id,
+      saved_design_id: design.id,
+      active_proof_id: proof.id,
+      configuration_snapshot: {
+        ...(design.configuration_snapshot as Record<string, unknown>),
+        materialCode: material?.code ?? "std",
+        materialName: material?.name ?? "Standard",
+        widthMm: input.widthMm,
+        heightMm: input.heightMm,
+        quantity: breakdown.quantity,
+        discountPercent: breakdown.discountPercent,
+        proofVersion: proof.version_label,
+        ...(input.reorderOf ? { reorderOf: input.reorderOf.orderNumber } : {}),
+      },
+      quantity: breakdown.quantity,
+      unit_price_ex_vat: breakdown.unitPriceExVatAfterDiscount,
+      line_total_ex_vat: breakdown.subtotalExVat,
+    })
+    .select("id")
+    .single();
+
+  if (itemErr || !orderItem) {
+    return {
+      ok: false,
+      status: 400,
+      error: itemErr?.message ?? "Failed to record order line item.",
+    };
+  }
+
+  await admin.from("invoices").insert({
+    order_id: order.id,
+    invoice_number: invoiceNumber,
+    xero_data_shape: xeroPayload,
+    issued_at: issuedAtIso,
+  });
+
+  const historyContext = input.reorderOf
+    ? `One-click reorder of ${input.reorderOf.orderNumber} (Proof ${proof.version_label}). `
+    : "";
+  await admin.from("order_status_history").insert({
+    order_id: order.id,
+    from_stage: "QUOTE",
+    to_stage: isLiveStripe ? "ORDER" : "PRODUCTION",
+    changed_by: session.userId,
+    notes: isLiveStripe
+      ? `${historyContext}Order created; awaiting Stripe payment confirmation.`
+      : `${historyContext}Order captured in sandbox test mode with approved Proof ${proof.version_label}.`,
+  });
+
+  // 5A. Live Stripe Checkout Session (when STRIPE_SECRET_KEY is configured)
+  if (isLiveStripe && stripeKey) {
+    const stripe = new Stripe(stripeKey);
+    const checkoutSession = await stripe.checkout.sessions.create({
+      mode: "payment",
+      customer_email: session.email,
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: "gbp",
+            unit_amount: Math.round(breakdown.totalIncVat * 100),
+            product_data: {
+              name: `${isReorder ? "Reorder · " : ""}${bundle.product.name} (${breakdown.quantity} units)`,
+              description: `${input.widthMm}x${input.heightMm}mm · Proof ${proof.version_label} · Inc. VAT`,
+            },
+          },
+        },
+      ],
+      metadata: {
+        order_id: order.id,
+        order_number: orderNumber,
+        order_item_id: orderItem.id,
+        proof_id: proof.id,
+        product_slug: bundle.product.slug,
+      },
+      success_url: `${origin}/dashboard/orders?order=${orderNumber}&paid=1`,
+      cancel_url: isReorder
+        ? `${origin}/dashboard/orders?order=${orderNumber}&cancelled=1`
+        : `${origin}/checkout?designId=${design.id}&proofId=${proof.id}&cancelled=1`,
+    });
+
+    await admin.from("payments").insert({
+      order_id: order.id,
+      provider: "stripe",
+      gateway_reference: checkoutSession.id,
+      status: "pending",
+      amount: breakdown.totalIncVat,
+      currency: "GBP",
+    });
+
+    return {
+      ok: true,
+      body: { mode: "stripe", checkoutUrl: checkoutSession.url, orderNumber },
+    };
+  }
+
+  // 5B. Sandbox evaluation payment capture + immediate server print engine execution
+  // (only when no Stripe key is configured — see README "Ambiguity Decisions").
+  await admin.from("payments").insert({
+    order_id: order.id,
+    provider: "sandbox_test",
+    gateway_reference: `SANDBOX-${orderNumber}`,
+    status: "paid",
+    amount: breakdown.totalIncVat,
+    currency: "GBP",
+    paid_at: issuedAtIso,
+  });
+
+  const printResult = await executeServerPrintJob({
+    orderId: order.id,
+    orderNumber,
+    orderItemId: orderItem.id,
+    productSlug: bundle.product.slug,
+    proofId: proof.id,
+  });
+
+  await sendTransactionalEmail({
+    to: session.email,
+    subject: `${isReorder ? "Reorder" : "Order"} Confirmed: ${orderNumber}`,
+    html: `<p>Thank you! ${isReorder ? "Reorder" : "Order"} <strong>${orderNumber}</strong> (${breakdown.quantity} units, ${breakdown.totalIncVat.toFixed(
+      2,
+    )} GBP inc. VAT) is confirmed and queued for production.</p>`,
+  });
+
+  await admin.from("notification_logs").insert({
+    order_id: order.id,
+    user_id: session.userId,
+    event_type: "order_confirmed",
+    recipient_email: session.email,
+    status: "logged",
+  });
+
+  return {
+    ok: true,
+    body: {
+      mode: "sandbox_test",
+      orderId: order.id,
+      orderNumber,
+      invoiceNumber,
+      printEngine: printResult,
+    },
+  };
+}

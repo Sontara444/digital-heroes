@@ -82,6 +82,11 @@ export function buildXeroInvoicePayload(input: {
   };
 }
 
+/** RFC 4180 field quoting: wrap in quotes and double any embedded quotes. */
+function csvField(value: string): string {
+  return `"${String(value ?? "").replaceAll('"', '""')}"`;
+}
+
 export function invoicesToXeroCsv(payloads: XeroInvoicePayload[]): string {
   const header = [
     "*ContactName",
@@ -103,13 +108,13 @@ export function invoicesToXeroCsv(payloads: XeroInvoicePayload[]): string {
   const rows = payloads.flatMap((inv) =>
     inv.LineItems.map((line) =>
       [
-        JSON.stringify(inv.Contact.Name),
-        JSON.stringify(inv.Contact.EmailAddress),
-        JSON.stringify(inv.InvoiceNumber),
-        JSON.stringify(inv.Reference),
+        csvField(inv.Contact.Name),
+        csvField(inv.Contact.EmailAddress),
+        csvField(inv.InvoiceNumber),
+        csvField(inv.Reference),
         inv.Date,
         inv.DueDate,
-        JSON.stringify(line.Description),
+        csvField(line.Description),
         line.Quantity,
         line.UnitAmount.toFixed(2),
         line.DiscountRate.toFixed(2),

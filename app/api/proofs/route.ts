@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getCurrentSession } from "@/lib/auth/session";
+import { getAuthorizedApiSession } from "@/lib/auth/session";
+import { RATE_LIMITS, enforceRateLimit } from "@/lib/security/rate-limit";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { renderDesignToSvg } from "@/lib/domain/svg-renderer";
-import { sendTransactionalEmail } from "@/lib/services/email";
+import { escapeHtml, sendTransactionalEmail } from "@/lib/services/email";
 import type { DesignDocumentState } from "@/types/domain";
 
 const createProofSchema = z.object({
@@ -14,7 +16,10 @@ const createProofSchema = z.object({
  * Creates a new versioned proof (v1, v2, ...) for a saved design (PRD §08).
  */
 export async function POST(request: Request) {
-  const session = await getCurrentSession();
+  const limited = await enforceRateLimit(request, RATE_LIMITS.proofsCreate);
+  if (limited) return limited;
+
+  const session = await getAuthorizedApiSession(["customer", "admin"]);
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -44,7 +49,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const { data: existingProofs } = await supabase
+    // Proof writes go through the service role: customers have read-only RLS on
+    // `proofs` and `proof_approval_logs` so the approval gate cannot be bypassed.
+    const admin = createSupabaseAdminClient();
+
+    const { data: existingProofs } = await admin
       .from("proofs")
       .select("version_number")
       .eq("saved_design_id", design.id)
@@ -62,7 +71,7 @@ export async function POST(request: Request) {
       columnMapping: designState.csvMerge?.columnMapping,
     });
 
-    const { data: proof, error: proofErr } = await supabase
+    const { data: proof, error: proofErr } = await admin
       .from("proofs")
       .insert({
         saved_design_id: design.id,
@@ -70,6 +79,8 @@ export async function POST(request: Request) {
         version_number: nextVersion,
         version_label: versionLabel,
         preview_svg: previewSvg,
+        // Immutable snapshot: print files are rendered from exactly this state.
+        design_state: designState,
         status: "pending_review",
       })
       .select(
@@ -84,7 +95,7 @@ export async function POST(request: Request) {
       );
     }
 
-    await supabase.from("proof_approval_logs").insert({
+    await admin.from("proof_approval_logs").insert({
       proof_id: proof.id,
       version_number: nextVersion,
       user_id: session.userId,
@@ -95,7 +106,7 @@ export async function POST(request: Request) {
     await sendTransactionalEmail({
       to: session.email,
       subject: `Proof ${versionLabel} ready for review — ${design.title}`,
-      html: `<p>Your proof <strong>${versionLabel}</strong> for <strong>${design.title}</strong> is ready to review and approve.</p>`,
+      html: `<p>Your proof <strong>${versionLabel}</strong> for <strong>${escapeHtml(design.title)}</strong> is ready to review and approve.</p>`,
     });
 
     return NextResponse.json({ proof });

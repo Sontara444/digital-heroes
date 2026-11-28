@@ -213,49 +213,49 @@ from (
     (
       'labels-stickers',
       'custom-vinyl-sticker',
-      'Roastery Batch Seal 75x75mm',
-      'Matte laminate vinyl · 3mm bleed · 500 unit run',
-      '/gallery/labels-stickers.svg',
+      'Colour-Coded Dot Label Sheets',
+      'Kiss-cut vinyl dots · 6 colourways · Sheet-fed runs',
+      '/gallery/labels-stickers.webp',
       1
     ),
     (
       'race-event-numbers',
       'tyvek-race-bib',
-      'Alpine Trail 50K Bibs (#001–#650)',
-      '148x210mm Tyvek · CSV variable numbering · 300 DPI',
-      '/gallery/race-event-numbers.svg',
+      'Quarter-Marathon Race Bibs',
+      'Tyvek · Sponsor logo band · CSV variable numbering',
+      '/gallery/race-event-numbers.webp',
       2
     ),
     (
       'mtb-boards',
       'enduro-mtb-number-board',
-      'Ridgecrest Enduro Pro Plates',
-      '185x205mm Polypropylene · Auto-fit rider names',
-      '/gallery/mtb-boards.svg',
+      'XC Race Handlebar Number Boards',
+      'Polypropylene · Zip-tie mount · Sequential rider numbers',
+      '/gallery/mtb-boards.webp',
       3
     ),
     (
       'stamps',
       'self-inking-studio-stamp',
-      'Warehouse QC Inspection Stamp',
-      '58x22mm high-density die · 600 DPI crisp vector',
-      '/gallery/stamps.svg',
+      'Business & Address Rubber Stamps',
+      'Laser-engraved rubber dies · Wooden handle mounts',
+      '/gallery/stamps.webp',
       4
     ),
     (
       'trophies',
       'custom-acrylic-timber-trophy',
-      'National Gravel Series Podium Set',
-      '140x210mm Smoked Acrylic + Walnut · UV full-colour',
-      '/gallery/trophies.svg',
+      'Club Championship Cup Range',
+      'Metal cups on stone bases · Engraved name plates',
+      '/gallery/trophies.webp',
       5
     ),
     (
       'laser-cut-work',
       'precision-laser-cut-plate',
-      'Workshop Machine Spec Plates',
-      '200x100mm Anodised Aluminium · Laser etched serials',
-      '/gallery/laser-cut-work.svg',
+      'Laser-Cut Snowflake Ornaments',
+      'Plywood · Vector cut + raster etch',
+      '/gallery/laser-cut-work.webp',
       6
     )
 ) as v(division_slug, product_slug, title, specs_summary, image_url, sort_order)

@@ -1,3 +1,5 @@
+import { cache } from "react";
+import { unstable_cache } from "next/cache";
 import { createClient } from "@supabase/supabase-js";
 import { getPublicEnv, hasSupabaseConfig } from "@/lib/env";
 import type { Division, GalleryItem, Product, ProductParameterSchema } from "@/types/domain";
@@ -282,59 +284,70 @@ const FALLBACK_GALLERY: GalleryItem[] = [
     id: "gal-1",
     divisionId: "div-labels",
     productId: "prod-vinyl-sticker",
-    title: "Roastery Batch Seal 75x75mm",
-    specsSummary: "Matte laminate vinyl · 3mm bleed · 500 unit run",
-    imageUrl: "/gallery/labels-stickers.svg",
+    title: "Colour-Coded Dot Label Sheets",
+    specsSummary: "Kiss-cut vinyl dots · 6 colourways · Sheet-fed runs",
+    imageUrl: "/gallery/labels-stickers.webp",
     sortOrder: 1,
   },
   {
     id: "gal-2",
     divisionId: "div-race",
     productId: "prod-race-bib",
-    title: "Alpine Trail 50K Bibs (#001–#650)",
-    specsSummary: "148x210mm Tyvek · CSV variable numbering · 300 DPI",
-    imageUrl: "/gallery/race-event-numbers.svg",
+    title: "Quarter-Marathon Race Bibs",
+    specsSummary: "Tyvek · Sponsor logo band · CSV variable numbering",
+    imageUrl: "/gallery/race-event-numbers.webp",
     sortOrder: 2,
   },
   {
     id: "gal-3",
     divisionId: "div-mtb",
     productId: "prod-mtb-board",
-    title: "Ridgecrest Enduro Pro Plates",
-    specsSummary: "185x205mm Polypropylene · Auto-fit rider names",
-    imageUrl: "/gallery/mtb-boards.svg",
+    title: "XC Race Handlebar Number Boards",
+    specsSummary: "Polypropylene · Zip-tie mount · Sequential rider numbers",
+    imageUrl: "/gallery/mtb-boards.webp",
     sortOrder: 3,
   },
   {
     id: "gal-4",
     divisionId: "div-stamps",
     productId: "prod-stamp",
-    title: "Warehouse QC Inspection Stamp",
-    specsSummary: "58x22mm high-density die · 600 DPI crisp vector",
-    imageUrl: "/gallery/stamps.svg",
+    title: "Business & Address Rubber Stamps",
+    specsSummary: "Laser-engraved rubber dies · Wooden handle mounts",
+    imageUrl: "/gallery/stamps.webp",
     sortOrder: 4,
   },
   {
     id: "gal-5",
     divisionId: "div-trophies",
     productId: "prod-trophy",
-    title: "National Gravel Series Podium Set",
-    specsSummary: "140x210mm Smoked Acrylic + Walnut · UV full-colour",
-    imageUrl: "/gallery/trophies.svg",
+    title: "Club Championship Cup Range",
+    specsSummary: "Metal cups on stone bases · Engraved name plates",
+    imageUrl: "/gallery/trophies.webp",
     sortOrder: 5,
   },
   {
     id: "gal-6",
     divisionId: "div-laser",
     productId: "prod-laser",
-    title: "Workshop Machine Spec Plates",
-    specsSummary: "200x100mm Anodised Aluminium · Laser etched serials",
-    imageUrl: "/gallery/laser-cut-work.svg",
+    title: "Laser-Cut Snowflake Ornaments",
+    specsSummary: "Plywood · Vector cut + raster etch",
+    imageUrl: "/gallery/laser-cut-work.webp",
     sortOrder: 6,
   },
 ];
 
-export async function listActiveDivisions(): Promise<Division[]> {
+/** Cache tag for cross-request storefront catalogue caches (see `getStorefrontCatalogue`). */
+export const CATALOGUE_CACHE_TAG = "catalogue";
+/** How long storefront pages may show catalogue data before it is re-read (seconds). */
+export const CATALOGUE_REVALIDATE_SECONDS = 60;
+
+/**
+ * Live catalogue reads. Each is memoised per request with React `cache()` so a
+ * page that calls the same loader several times (directly or via
+ * `getAllConfigurationBundles`) only queries Supabase once, but data is never
+ * reused across requests. Use these where freshness matters (checkout, pricing).
+ */
+export const listActiveDivisions = cache(async function listActiveDivisions(): Promise<Division[]> {
   if (!hasSupabaseConfig()) return FALLBACK_DIVISIONS;
   try {
     const supabase = getPublicClient();
@@ -349,9 +362,11 @@ export async function listActiveDivisions(): Promise<Division[]> {
   } catch {
     return FALLBACK_DIVISIONS;
   }
-}
+});
 
-export async function listActiveProducts(divisionSlug?: string): Promise<Product[]> {
+export const listActiveProducts = cache(async function listActiveProducts(
+  divisionSlug?: string,
+): Promise<Product[]> {
   if (!hasSupabaseConfig()) {
     if (!divisionSlug) return FALLBACK_PRODUCTS;
     const div = FALLBACK_DIVISIONS.find((d) => d.slug === divisionSlug);
@@ -390,18 +405,40 @@ export async function listActiveProducts(divisionSlug?: string): Promise<Product
   } catch {
     return FALLBACK_PRODUCTS;
   }
+});
+
+export interface StorefrontCatalogue {
+  divisions: Division[];
+  products: Product[];
+  galleryItems: GalleryItem[];
 }
+
+/**
+ * Public, user-independent catalogue for storefront display pages, cached across
+ * requests for `CATALOGUE_REVALIDATE_SECONDS` (tag `CATALOGUE_CACHE_TAG`) so
+ * navigating the storefront does not wait on Supabase every time.
+ */
+export const getStorefrontCatalogue = cache(
+  unstable_cache(
+    async (): Promise<StorefrontCatalogue> => {
+      const [divisions, products, galleryItems] = await Promise.all([
+        listActiveDivisions(),
+        listActiveProducts(),
+        listPublishedGalleryItems(),
+      ]);
+      return { divisions, products, galleryItems };
+    },
+    ["storefront-catalogue"],
+    { revalidate: CATALOGUE_REVALIDATE_SECONDS, tags: [CATALOGUE_CACHE_TAG] },
+  ),
+);
 
 export async function getDivisionBySlug(slug: string): Promise<{
   division: Division | null;
   products: Product[];
   galleryItems: GalleryItem[];
 }> {
-  const [divisions, products, gallery] = await Promise.all([
-    listActiveDivisions(),
-    listActiveProducts(),
-    listPublishedGalleryItems(),
-  ]);
+  const { divisions, products, galleryItems: gallery } = await getStorefrontCatalogue();
 
   const division = divisions.find((d) => d.slug === slug) ?? null;
   if (!division) {
@@ -429,7 +466,7 @@ export async function getProductBySlug(slug: string): Promise<{
   return { product, division };
 }
 
-export async function listPublishedGalleryItems(): Promise<GalleryItem[]> {
+export const listPublishedGalleryItems = cache(async function listPublishedGalleryItems(): Promise<GalleryItem[]> {
   if (!hasSupabaseConfig()) return FALLBACK_GALLERY;
   try {
     const supabase = getPublicClient();
@@ -444,4 +481,4 @@ export async function listPublishedGalleryItems(): Promise<GalleryItem[]> {
   } catch {
     return FALLBACK_GALLERY;
   }
-}
+});

@@ -1,170 +1,237 @@
 import Link from "next/link";
-import { requireCustomerUser } from "@/lib/auth/session";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { SignOutButton } from "@/components/auth/SignOutButton";
+import { redirect } from "next/navigation";
 import {
-  CustomerDashboardClient,
-  type CustomerOrderSummary,
-  type CustomerProofSummary,
-  type CustomerSavedDesignSummary,
-} from "@/components/dashboard/CustomerDashboardClient";
-import type { PipelineStage } from "@/types/domain";
+  ArrowRight,
+  Factory,
+  FileCheck2,
+  Images,
+  Palette,
+  Plus,
+  Receipt,
+  Sparkles,
+  Wallet,
+} from "lucide-react";
+import { requireCustomerUser } from "@/lib/auth/session";
+import {
+  getCustomerOrders,
+  getCustomerProofs,
+  getCustomerSavedDesignCount,
+} from "@/lib/services/customer-portal";
+import { formatCurrency } from "@/lib/domain/pricing";
+import { formatDate } from "@/lib/format";
+import { Card, CardHeader, EmptyState, PageHeader, StatCard, TABLE } from "@/components/ui/Panel";
+import { ProofStatusBadge, StageBadge } from "@/components/ui/StatusBadge";
+import { buttonClasses } from "@/components/ui/Button";
 
-export default async function CustomerDashboardPage(props: {
-  searchParams: Promise<{ order?: string; paid?: string }>;
-}) {
-  // Enforce customer role before returning HTML so admins/visitors get true HTTP 307 redirects.
-  const [{ profile, userId }, searchParams] = await Promise.all([
-    requireCustomerUser(),
-    props.searchParams,
+export const metadata = { title: "Overview" };
+
+const IN_PROGRESS = new Set(["ORDER", "ARTWORK", "PROOF", "PRODUCTION"]);
+
+export default async function CustomerOverviewPage(props: PageProps<"/dashboard">) {
+  const searchParams = await props.searchParams;
+
+  // Older checkout links landed here; order confirmations now live on the Orders page.
+  if (typeof searchParams.order === "string") {
+    const qs = new URLSearchParams();
+    for (const [key, value] of Object.entries(searchParams)) {
+      if (typeof value === "string") qs.set(key, value);
+    }
+    redirect(`/dashboard/orders?${qs.toString()}`);
+  }
+
+  const { profile, userId } = await requireCustomerUser();
+  const [orders, proofs, savedDesignCount] = await Promise.all([
+    getCustomerOrders(userId),
+    getCustomerProofs(userId),
+    getCustomerSavedDesignCount(userId),
   ]);
 
-  const supabase = await createSupabaseServerClient();
-
-  const [ordersRes, designsRes, proofsRes, productsRes] = await Promise.all([
-    supabase
-      .from("orders")
-      .select(
-        "id, order_number, pipeline_stage, subtotal_ex_vat, vat_total, total_inc_vat, created_at, order_items(quantity, configuration_snapshot, product_id), invoices(id)",
-      )
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("saved_designs")
-      .select(
-        "id, title, product_id, configuration_snapshot, design_score_meta, preview_svg, created_at",
-      )
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("proofs")
-      .select(
-        "id, saved_design_id, version_label, status, revision_notes, preview_svg, created_at",
-      )
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false }),
-    supabase.from("products").select("id, name, slug"),
-  ]);
-
-  const productMap = new Map(
-    (productsRes.data ?? []).map((p) => [p.id, { name: p.name, slug: p.slug }]),
-  );
-
-  const designMap = new Map(
-    (designsRes.data ?? []).map((d) => [d.id, d]),
-  );
-
-  const orders: CustomerOrderSummary[] = (ordersRes.data ?? []).map((o) => {
-    const items = Array.isArray(o.order_items) ? o.order_items : [];
-    const firstItem = items[0] as
-      | {
-          quantity?: number;
-          configuration_snapshot?: Record<string, unknown>;
-          product_id?: string;
-        }
-      | undefined;
-    const snap = firstItem?.configuration_snapshot ?? {};
-    const product = firstItem?.product_id
-      ? productMap.get(firstItem.product_id)
-      : undefined;
-    const invoices = Array.isArray(o.invoices) ? o.invoices : [];
-
-    return {
-      id: o.id,
-      orderNumber: o.order_number,
-      pipelineStage: o.pipeline_stage as PipelineStage,
-      totalIncVat: Number(o.total_inc_vat),
-      subtotalExVat: Number(o.subtotal_ex_vat),
-      vatTotal: Number(o.vat_total),
-      createdAt: o.created_at,
-      productName: String(snap.productName ?? product?.name ?? "Custom Print Job"),
-      quantity: Number(firstItem?.quantity ?? snap.quantity ?? 1),
-      proofVersion: String(snap.proofVersion ?? "v1"),
-      hasInvoice: invoices.length > 0,
-    };
-  });
-
-  const savedDesigns: CustomerSavedDesignSummary[] = (designsRes.data ?? []).map(
-    (d) => {
-      const snap = (d.configuration_snapshot ?? {}) as Record<string, unknown>;
-      const scoreMeta = (d.design_score_meta ?? {}) as Record<string, unknown>;
-      const prod = productMap.get(d.product_id);
-      return {
-        id: d.id,
-        title: d.title,
-        productSlug: String(snap.productSlug ?? prod?.slug ?? "custom-vinyl-sticker"),
-        productName: String(snap.productName ?? prod?.name ?? "Print Product"),
-        widthMm: Number(snap.widthMm ?? 80),
-        heightMm: Number(snap.heightMm ?? 80),
-        materialCode: String(snap.materialCode ?? "std"),
-        materialName: String(snap.materialName ?? "Standard"),
-        quantity: Number(snap.quantity ?? 50),
-        readinessScore: Number(scoreMeta.readinessScore ?? 100),
-        dpi: Number(scoreMeta.dpi ?? 300),
-        bleedMm: Number(scoreMeta.bleedMm ?? 3),
-        previewSvg: d.preview_svg ?? null,
-        createdAt: d.created_at,
-      };
-    },
-  );
-
-  const proofs: CustomerProofSummary[] = (proofsRes.data ?? []).map((p) => {
-    const parent = designMap.get(p.saved_design_id);
-    const snap = (parent?.configuration_snapshot ?? {}) as Record<string, unknown>;
-    const prod = parent ? productMap.get(parent.product_id) : undefined;
-    return {
-      id: p.id,
-      savedDesignId: p.saved_design_id,
-      designTitle: parent?.title ?? "Saved Design",
-      versionLabel: p.version_label,
-      status: p.status as CustomerProofSummary["status"],
-      revisionNotes: p.revision_notes ?? null,
-      previewSvg: p.preview_svg,
-      productSlug: String(snap.productSlug ?? prod?.slug ?? "custom-vinyl-sticker"),
-      widthMm: Number(snap.widthMm ?? 80),
-      heightMm: Number(snap.heightMm ?? 80),
-      materialCode: String(snap.materialCode ?? "std"),
-      quantity: Number(snap.quantity ?? 50),
-      createdAt: p.created_at,
-    };
-  });
+  const awaitingReview = proofs.filter((p) => p.status === "pending_review");
+  const needsEdits = proofs.filter((p) => p.status === "changes_requested");
+  const readyToOrder = proofs.filter((p) => p.status === "approved").length;
+  const inProgress = orders.filter((o) => IN_PROGRESS.has(o.pipelineStage)).length;
+  const totalSpent = orders.reduce((sum, o) => sum + o.totalIncVat, 0);
+  const firstName = (profile.fullName ?? "").trim().split(/\s+/)[0];
+  const actionItems = [...awaitingReview, ...needsEdits].slice(0, 4);
+  const recentOrders = orders.slice(0, 5);
 
   return (
-    <main className="min-h-screen bg-gray-50">
-      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-gray-200 pb-6">
-          <div>
-            <p className="text-xs font-medium text-[#B85D3B]">Customer Dashboard</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-gray-900 sm:text-3xl">
-              {profile.fullName ?? profile.email}
-            </h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Link
-              href="/configure"
-              className="rounded-md bg-[#B85D3B] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#9E4E30]"
-            >
-              New Order
+    <>
+      <PageHeader
+        title={firstName ? `Welcome back, ${firstName}` : "Welcome back"}
+        description="Track your print jobs, review proofs and reorder past work."
+        actions={
+          <>
+            <Link href="/designer" className={buttonClasses("secondary", "md")}>
+              <Palette className="h-4 w-4" />
+              Open designer
             </Link>
-            <Link
-              href="/"
-              className="rounded-md border border-gray-300 bg-white px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
-            >
-              Storefront
+            <Link href="/configure" className={buttonClasses("primary", "md")}>
+              <Plus className="h-4 w-4" />
+              New order
             </Link>
-            <SignOutButton />
-          </div>
-        </div>
+          </>
+        }
+      />
 
-        <CustomerDashboardClient
-          profile={profile}
-          orders={orders}
-          savedDesigns={savedDesigns}
-          proofs={proofs}
-          highlightedOrderNumber={searchParams.order}
-          justPaid={searchParams.paid === "1"}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Proofs to review"
+          value={awaitingReview.length}
+          hint={awaitingReview.length > 0 ? "Waiting on your approval" : "You're all caught up"}
+          icon={FileCheck2}
+          href="/dashboard/proofs"
+          emphasis={awaitingReview.length > 0}
+        />
+        <StatCard
+          label="Orders in progress"
+          value={inProgress}
+          hint={`${orders.length} order${orders.length === 1 ? "" : "s"} in total`}
+          icon={Factory}
+          href="/dashboard/orders"
+        />
+        <StatCard
+          label="Saved designs"
+          value={savedDesignCount}
+          hint={`${readyToOrder} approved and ready to order`}
+          icon={Palette}
+          href="/dashboard/designs"
+        />
+        <StatCard
+          label="Total spent"
+          value={formatCurrency(totalSpent)}
+          hint="Including VAT"
+          icon={Wallet}
         />
       </div>
-    </main>
+
+      <div className="mt-6 grid gap-6 xl:grid-cols-3">
+        <Card className="xl:col-span-2">
+          <CardHeader
+            title="Recent orders"
+            description="Your latest print jobs and where they are in production."
+            action={
+              orders.length > 0 ? (
+                <Link
+                  href="/dashboard/orders"
+                  className="inline-flex items-center gap-1 text-sm font-medium text-brand-600 hover:text-brand-700"
+                >
+                  View all
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              ) : undefined
+            }
+          />
+          {recentOrders.length === 0 ? (
+            <EmptyState
+              icon={Receipt}
+              title="No orders yet"
+              description="Once you check out an approved proof, your orders will show up here."
+              action={
+                <Link href="/configure" className={buttonClasses("primary", "md")}>
+                  Start your first order
+                </Link>
+              }
+            />
+          ) : (
+            <div className={TABLE.wrapper}>
+              <table className={TABLE.table}>
+                <thead className="bg-slate-50/60">
+                  <tr>
+                    <th className={TABLE.th}>Order</th>
+                    <th className={`${TABLE.th} hidden sm:table-cell`}>Product</th>
+                    <th className={TABLE.th}>Status</th>
+                    <th className={TABLE.thRight}>Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {recentOrders.map((o) => (
+                    <tr key={o.id} className={TABLE.row}>
+                      <td className={TABLE.td}>
+                        <span className="font-medium text-slate-900">{o.orderNumber}</span>
+                        <span className="block text-xs text-slate-500">
+                          {formatDate(o.createdAt)}
+                        </span>
+                      </td>
+                      <td className={`${TABLE.td} hidden sm:table-cell`}>
+                        {o.productName}
+                        <span className="block text-xs text-slate-500">{o.quantity} units</span>
+                      </td>
+                      <td className={TABLE.td}>
+                        <StageBadge stage={o.pipelineStage} />
+                      </td>
+                      <td className={`${TABLE.tdRight} font-medium text-slate-900`}>
+                        {formatCurrency(o.totalIncVat)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+
+        <div className="space-y-6">
+          <Card>
+            <CardHeader title="Needs your attention" />
+            {actionItems.length === 0 ? (
+              <div className="flex items-center gap-3 px-5 py-6 text-sm text-slate-500">
+                <Sparkles className="h-4 w-4 text-emerald-500" />
+                Nothing needs your attention right now.
+              </div>
+            ) : (
+              <ul className="divide-y divide-slate-100">
+                {actionItems.map((p) => (
+                  <li key={p.id}>
+                    <Link
+                      href={
+                        p.status === "changes_requested"
+                          ? `/designer?designId=${p.savedDesignId}`
+                          : "/dashboard/proofs"
+                      }
+                      className="flex items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-slate-50"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-slate-900">
+                          {p.designTitle}
+                        </p>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          {p.status === "pending_review"
+                            ? `Proof ${p.versionLabel} is ready to review`
+                            : `Update the design for ${p.versionLabel}`}
+                        </p>
+                      </div>
+                      <ProofStatusBadge status={p.status} />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <Card>
+            <CardHeader title="Quick links" />
+            <ul className="divide-y divide-slate-100 text-sm">
+              {[
+                { href: "/configure", label: "Get an instant price", icon: Wallet },
+                { href: "/designer", label: "Design a new product", icon: Palette },
+                { href: "/gallery", label: "Browse recent print work", icon: Images },
+              ].map((link) => (
+                <li key={link.href}>
+                  <Link
+                    href={link.href}
+                    className="flex items-center gap-3 px-5 py-3 text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900"
+                  >
+                    <link.icon className="h-4 w-4 text-slate-400" />
+                    <span className="flex-1">{link.label}</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-slate-300" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </div>
+      </div>
+    </>
   );
 }

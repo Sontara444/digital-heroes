@@ -1,6 +1,13 @@
+import { cache } from "react";
+import { unstable_cache } from "next/cache";
 import { createClient } from "@supabase/supabase-js";
 import { getPublicEnv, hasSupabaseConfig } from "@/lib/env";
-import { listActiveDivisions, listActiveProducts } from "@/lib/services/catalogue";
+import {
+  CATALOGUE_CACHE_TAG,
+  CATALOGUE_REVALIDATE_SECONDS,
+  listActiveDivisions,
+  listActiveProducts,
+} from "@/lib/services/catalogue";
 import type {
   Division,
   PricingRule,
@@ -144,7 +151,14 @@ function buildFallbackTemplate(product: Product): ProductTemplate {
   };
 }
 
-export async function getAllConfigurationBundles(): Promise<ProductConfigurationBundle[]> {
+/**
+ * Live configuration bundles (products + materials + templates + pricing).
+ * Memoised per request only — used by checkout and pricing APIs, where prices
+ * must reflect the database at the moment of purchase.
+ */
+export const getAllConfigurationBundles = cache(async function getAllConfigurationBundles(): Promise<
+  ProductConfigurationBundle[]
+> {
   const [divisions, products] = await Promise.all([
     listActiveDivisions(),
     listActiveProducts(),
@@ -257,7 +271,20 @@ export async function getAllConfigurationBundles(): Promise<ProductConfiguration
       buildFallbackBundle(product, divisionById.get(product.divisionId) ?? null),
     );
   }
-}
+});
+
+/**
+ * Configuration bundles for storefront display (configurator, designer), cached
+ * across requests for `CATALOGUE_REVALIDATE_SECONDS`. Prices shown here may lag an
+ * admin pricing change by up to that long; checkout always re-prices with the live
+ * `getAllConfigurationBundles()` on the server.
+ */
+export const getStorefrontConfigurationBundles = cache(
+  unstable_cache(getAllConfigurationBundles, ["storefront-configuration-bundles"], {
+    revalidate: CATALOGUE_REVALIDATE_SECONDS,
+    tags: [CATALOGUE_CACHE_TAG],
+  }),
+);
 
 function buildFallbackBundle(
   product: Product,

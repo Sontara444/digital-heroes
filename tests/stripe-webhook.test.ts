@@ -15,7 +15,8 @@ vi.mock("@/lib/services/print-engine", () => ({
   executeServerPrintJob: (...args: unknown[]) => executeServerPrintJobMock(...args),
 }));
 
-vi.mock("@/lib/services/email", () => ({
+vi.mock("@/lib/services/email", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/services/email")>()),
   sendTransactionalEmail: (...args: unknown[]) => sendTransactionalEmailMock(...args),
 }));
 

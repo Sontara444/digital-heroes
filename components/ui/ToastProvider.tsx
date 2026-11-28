@@ -55,27 +55,27 @@ const VARIANT_STYLES: Record<
   { container: string; iconWrap: string; title: string; icon: typeof CheckCircle2 }
 > = {
   success: {
-    container: "border-emerald-200 bg-white text-gray-900",
+    container: "border-emerald-200 bg-white text-slate-900",
     iconWrap: "bg-emerald-50 text-emerald-700",
-    title: "text-gray-900",
+    title: "text-slate-900",
     icon: CheckCircle2,
   },
   error: {
-    container: "border-red-200 bg-white text-gray-900",
+    container: "border-red-200 bg-white text-slate-900",
     iconWrap: "bg-red-50 text-red-700",
-    title: "text-gray-900",
+    title: "text-slate-900",
     icon: AlertCircle,
   },
   warning: {
-    container: "border-amber-200 bg-white text-gray-900",
+    container: "border-amber-200 bg-white text-slate-900",
     iconWrap: "bg-amber-50 text-amber-700",
-    title: "text-gray-900",
+    title: "text-slate-900",
     icon: AlertTriangle,
   },
   info: {
-    container: "border-gray-200 bg-white text-gray-900",
-    iconWrap: "bg-orange-50 text-[#B85D3B]",
-    title: "text-gray-900",
+    container: "border-slate-200 bg-white text-slate-900",
+    iconWrap: "bg-brand-50 text-brand-600",
+    title: "text-slate-900",
     icon: Info,
   },
 };
@@ -161,7 +161,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               className={`animate-toast-in pointer-events-auto flex w-full items-start gap-3 rounded-lg border p-3.5 shadow-lg ring-1 ring-black/5 ${style.container}`}
             >
               <div
-                className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${style.iconWrap}`}
+                className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${style.iconWrap}`}
               >
                 <Icon className="h-4 w-4" />
               </div>
@@ -171,7 +171,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                   {toast.title}
                 </p>
                 {toast.description && (
-                  <p className="mt-0.5 text-xs leading-relaxed text-gray-600">
+                  <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
                     {toast.description}
                   </p>
                 )}
@@ -181,7 +181,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 type="button"
                 onClick={() => dismissToast(toast.id)}
                 aria-label="Dismiss notification"
-                className="rounded p-1 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
+                className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
               >
                 <X className="h-3.5 w-3.5" />
               </button>

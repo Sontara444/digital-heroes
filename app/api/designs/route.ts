@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getCurrentSession } from "@/lib/auth/session";
+import { getAuthorizedApiSession } from "@/lib/auth/session";
+import { RATE_LIMITS, enforceRateLimit } from "@/lib/security/rate-limit";
+import { isOwnedStoragePath, rejectOversizedBody } from "@/lib/security/request-guards";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isElementInsidePrintArea } from "@/lib/domain/fitting";
 import { renderDesignToSvg } from "@/lib/domain/svg-renderer";
@@ -14,11 +16,35 @@ const saveDesignSchema = z.object({
   designState: z.record(z.string(), z.unknown()),
 });
 
+// Design JSON carries element data plus small preview thumbnails; anything far
+// beyond this is abuse (and exceeds typical serverless body limits anyway).
+const MAX_DESIGN_BODY_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Collects every storage path a design references. The print engine later
+ * downloads these with the service role, so they must belong to the caller.
+ */
+function collectReferencedStoragePaths(state: DesignDocumentState): unknown[] {
+  const paths: unknown[] = [];
+  if (state.uploadedArtwork) paths.push(state.uploadedArtwork.storagePath);
+  if (state.csvMerge) paths.push(state.csvMerge.storagePath);
+  for (const el of Array.isArray(state.elements) ? state.elements : []) {
+    if (el && el.logoStoragePath !== undefined) paths.push(el.logoStoragePath);
+  }
+  return paths;
+}
+
 /**
  * Saves customer artwork + readiness score/configuration metadata (PRD §06, §09, §10).
  */
 export async function POST(request: Request) {
-  const session = await getCurrentSession();
+  const limited = await enforceRateLimit(request, RATE_LIMITS.designsWrite);
+  if (limited) return limited;
+
+  const tooLarge = rejectOversizedBody(request, MAX_DESIGN_BODY_BYTES);
+  if (tooLarge) return tooLarge;
+
+  const session = await getAuthorizedApiSession(["customer", "admin"]);
   if (!session) {
     return NextResponse.json(
       { error: "Please sign in to save designs to your account." },
@@ -37,6 +63,19 @@ export async function POST(request: Request) {
     }
 
     const designState = parsed.data.designState as unknown as DesignDocumentState;
+
+    // Prevent referencing another user's uploads (IDOR via print-engine downloads).
+    if (
+      session.profile.role !== "admin" &&
+      !collectReferencedStoragePaths(designState).every((path) =>
+        isOwnedStoragePath(path, session.userId),
+      )
+    ) {
+      return NextResponse.json(
+        { error: "Design references files that do not belong to your account." },
+        { status: 403 },
+      );
+    }
 
     // Server-side enforcement of print-area constraints (PRD §06)
     const allInsideBounds = (designState.elements ?? []).every((el) =>
@@ -164,8 +203,11 @@ export async function POST(request: Request) {
   }
 }
 
-export async function GET() {
-  const session = await getCurrentSession();
+export async function GET(request: Request) {
+  const limited = await enforceRateLimit(request, RATE_LIMITS.designsRead);
+  if (limited) return limited;
+
+  const session = await getAuthorizedApiSession(["customer", "admin"]);
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

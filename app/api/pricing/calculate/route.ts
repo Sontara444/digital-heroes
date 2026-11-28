@@ -1,23 +1,28 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { dimensionMm, materialCode, orderQuantity, productSlug } from "@/lib/validation/order-inputs";
 import {
   calculateConfigurationPrice,
   validateConfigurationDimensions,
 } from "@/lib/domain/pricing";
 import { getAllConfigurationBundles } from "@/lib/services/pricing-catalogue";
+import { RATE_LIMITS, enforceRateLimit } from "@/lib/security/rate-limit";
 
 const calculateRequestSchema = z.object({
-  productSlug: z.string().min(1),
-  materialCode: z.string().optional(),
-  widthMm: z.number().positive(),
-  heightMm: z.number().positive(),
-  quantity: z.number().int().positive(),
+  productSlug,
+  materialCode,
+  widthMm: dimensionMm,
+  heightMm: dimensionMm,
+  quantity: orderQuantity,
 });
 
 /**
  * Authoritative Server-Side Pricing Endpoint (PRD §05, §14).
  */
 export async function POST(request: Request) {
+  const limited = await enforceRateLimit(request, RATE_LIMITS.pricingCalculate);
+  if (limited) return limited;
+
   try {
     const body = await request.json();
     const parsed = calculateRequestSchema.safeParse(body);

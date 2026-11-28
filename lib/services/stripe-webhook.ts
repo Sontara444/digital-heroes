@@ -1,7 +1,7 @@
 import type Stripe from "stripe";
 import type { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { executeServerPrintJob } from "@/lib/services/print-engine";
-import { sendTransactionalEmail } from "@/lib/services/email";
+import { escapeHtml, sendTransactionalEmail } from "@/lib/services/email";
 import type { DesignDocumentState, PipelineStage } from "@/types/domain";
 
 export type WebhookAdminClient = ReturnType<typeof createSupabaseAdminClient>;
@@ -484,7 +484,7 @@ async function handleFailedOrExpiredCheckout(options: {
       const emailResult = await sendTransactionalEmail({
         to: recipientEmail,
         subject: `Payment Failed — Order ${resolvedOrderNumber}`,
-        html: `<p>Your payment for order <strong>${resolvedOrderNumber}</strong> could not be processed${failureMessage ? ` (${failureMessage})` : ""}. Production has not started.</p>`,
+        html: `<p>Your payment for order <strong>${resolvedOrderNumber}</strong> could not be processed${failureMessage ? ` (${escapeHtml(failureMessage)})` : ""}. Production has not started.</p>`,
       });
       emailDelivered = emailResult.delivered;
     }

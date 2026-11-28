@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getCurrentSession } from "@/lib/auth/session";
+import { getAuthorizedApiSession } from "@/lib/auth/session";
+import { RATE_LIMITS, enforceRateLimit } from "@/lib/security/rate-limit";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { sendTransactionalEmail } from "@/lib/services/email";
+import { escapeHtml, sendTransactionalEmail } from "@/lib/services/email";
 
 const actionSchema = z.object({
   action: z.enum(["approve", "request_changes"]),
@@ -17,13 +19,19 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const session = await getCurrentSession();
+  const limited = await enforceRateLimit(request, RATE_LIMITS.proofsAction);
+  if (limited) return limited;
+
+  const session = await getAuthorizedApiSession(["customer", "admin"]);
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   try {
     const { id } = await context.params;
+    if (!z.string().uuid().safeParse(id).success) {
+      return NextResponse.json({ error: "Proof not found." }, { status: 404 });
+    }
     const body = await request.json();
     const parsed = actionSchema.safeParse(body);
     if (!parsed.success) {
@@ -59,7 +67,11 @@ export async function POST(
       parsed.data.action === "approve" ? "approved" : "changes_requested";
     const nowIso = new Date().toISOString();
 
-    const { data: updatedProof, error: updateErr } = await supabase
+    // Writes use the service role after the ownership check above: customers have
+    // read-only RLS on `proofs` and `proof_approval_logs` (migration 0006).
+    const admin = createSupabaseAdminClient();
+
+    const { data: updatedProof, error: updateErr } = await admin
       .from("proofs")
       .update({
         status: nextStatus,
@@ -78,7 +90,7 @@ export async function POST(
       );
     }
 
-    await supabase.from("proof_approval_logs").insert({
+    await admin.from("proof_approval_logs").insert({
       proof_id: proof.id,
       version_number: proof.version_number,
       user_id: session.userId,
@@ -97,7 +109,7 @@ export async function POST(
       html:
         parsed.data.action === "approve"
           ? `<p>You approved Proof <strong>${proof.version_label}</strong>. Print-ready output unlocks upon checkout.</p>`
-          : `<p>Revision notes logged for Proof <strong>${proof.version_label}</strong>: ${parsed.data.notes ?? ""}</p>`,
+          : `<p>Revision notes logged for Proof <strong>${proof.version_label}</strong>: ${escapeHtml(parsed.data.notes ?? "")}</p>`,
     });
 
     return NextResponse.json({ proof: updatedProof });

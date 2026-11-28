@@ -1,12 +1,13 @@
 import { Suspense } from "react";
 import { getCurrentSession } from "@/lib/auth/session";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { getAllConfigurationBundles } from "@/lib/services/pricing-catalogue";
+import { getStorefrontConfigurationBundles } from "@/lib/services/pricing-catalogue";
 import {
   WebToPrintDesigner,
   type InitialSavedDesignData,
 } from "@/components/designer/WebToPrintDesigner";
 import { DesignerSkeleton } from "@/components/ui/Skeleton";
+import { StorefrontPageHeader } from "@/components/layout/StorefrontPageHeader";
 import type { DesignDocumentState, Orientation } from "@/types/domain";
 
 async function DesignerContent({
@@ -24,7 +25,7 @@ async function DesignerContent({
 }) {
   const [params, bundles, session] = await Promise.all([
     searchParamsPromise,
-    getAllConfigurationBundles(),
+    getStorefrontConfigurationBundles(),
     getCurrentSession(),
   ]);
 
@@ -119,20 +120,18 @@ export default function DesignerPage(props: {
   }>;
 }) {
   return (
-    <main className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
-      <div className="mb-8 border-b border-gray-200 pb-6">
-        <h1 className="text-3xl font-semibold tracking-tight text-gray-900">
-          Online Designer &amp; Proofs
-        </h1>
-        <p className="mt-2 max-w-2xl text-sm text-gray-600">
-          Design inside printable zones, upload finished PDF/SVG/AI/PNG artwork, or
-          attach a CSV file for variable-data runs.
-        </p>
-      </div>
-
+    <main className="bg-slate-50">
+      <StorefrontPageHeader
+        compact
+        title="Online designer"
+        description="Design inside the safe print zone, upload finished PDF/SVG/AI/PNG artwork, or merge a CSV for variable-data runs."
+        crumbs={[{ label: "Home", href: "/" }, { label: "Designer" }]}
+      />
+      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
       <Suspense fallback={<DesignerSkeleton />}>
         <DesignerContent searchParamsPromise={props.searchParams} />
       </Suspense>
+      </div>
     </main>
   );
 }

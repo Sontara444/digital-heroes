@@ -3,8 +3,8 @@ import { Skeleton, StorefrontCatalogueSkeleton } from "@/components/ui/Skeleton"
 export default function StorefrontHomeLoading() {
   return (
     <main>
-      <section className="border-b border-gray-200 bg-white">
-        <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:px-6 lg:grid-cols-12 lg:items-center lg:py-20">
+      <section className="border-b border-slate-200 bg-white">
+        <div className="mx-auto grid max-w-7xl gap-10 px-4 py-14 sm:px-6 lg:px-8 lg:grid-cols-12 lg:items-center lg:py-20">
           <div className="space-y-4 lg:col-span-7">
             <Skeleton className="h-10 w-11/12 sm:h-12" />
             <Skeleton className="h-4 w-10/12" />

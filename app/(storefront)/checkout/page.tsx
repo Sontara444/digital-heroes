@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { StorefrontPageHeader } from "@/components/layout/StorefrontPageHeader";
 import { requireAuthenticatedUser } from "@/lib/auth/session";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getAllConfigurationBundles } from "@/lib/services/pricing-catalogue";
@@ -28,16 +29,16 @@ async function CheckoutContent({
 
   if (!params.designId || !params.proofId) {
     return (
-      <div className="rounded-lg border border-gray-200 bg-gray-50 p-8 text-center">
-        <h2 className="text-lg font-semibold text-gray-900">
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-8 text-center">
+        <h2 className="text-lg font-semibold text-slate-900">
           No approved proof selected
         </h2>
-        <p className="mt-2 text-sm text-gray-600">
+        <p className="mt-2 text-sm text-slate-600">
           Configure a product, design your artwork, and approve a proof version first.
         </p>
         <Link
           href="/configure"
-          className="mt-5 inline-flex rounded-md bg-[#B85D3B] px-5 py-2.5 text-sm font-medium text-white"
+          className="mt-5 inline-flex rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-medium text-white"
         >
           Start New Configuration
         </Link>
@@ -71,10 +72,10 @@ async function CheckoutContent({
           Only designs with an approved proof version can proceed to checkout.
         </p>
         <Link
-          href="/dashboard"
-          className="mt-5 inline-flex rounded-md bg-gray-900 px-5 py-2.5 text-sm font-medium text-white"
+          href="/dashboard/proofs"
+          className="mt-5 inline-flex rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white"
         >
-          Go to Dashboard
+          Review your proofs
         </Link>
       </div>
     );
@@ -131,19 +132,18 @@ export default function CheckoutPage(props: {
   }>;
 }) {
   return (
-    <main className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
-      <div className="mb-8 border-b border-gray-200 pb-6">
-        <h1 className="text-3xl font-semibold tracking-tight text-gray-900">
-          Checkout
-        </h1>
-        <p className="mt-2 text-sm text-gray-600">
-          Review your approved proof and complete your order.
-        </p>
-      </div>
-
+    <main className="bg-slate-50">
+      <StorefrontPageHeader
+        compact
+        title="Checkout"
+        description="Review your approved proof and complete your order."
+        crumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Proofs", href: "/dashboard/proofs" }, { label: "Checkout" }]}
+      />
+      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
       <Suspense fallback={<CheckoutSkeleton />}>
         <CheckoutContent searchParamsPromise={props.searchParams} />
       </Suspense>
+      </div>
     </main>
   );
 }

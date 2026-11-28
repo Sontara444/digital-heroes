@@ -311,7 +311,8 @@ export async function executeServerPrintJob(input: {
   orderItemId: string;
   productSlug: string;
   proofId: string;
-  designState: DesignDocumentState;
+  /** Legacy fallback only — the approved proof's own snapshot always takes precedence. */
+  designState?: DesignDocumentState | null;
 }): Promise<{
   unlocked: boolean;
   outputDirectory: string;
@@ -327,7 +328,7 @@ export async function executeServerPrintJob(input: {
   // 1. Verify Approval Gate (PRD §08)
   const { data: proof, error: proofErr } = await admin
     .from("proofs")
-    .select("id, status, version_label")
+    .select("id, status, version_label, design_state")
     .eq("id", input.proofId)
     .single();
 
@@ -337,6 +338,20 @@ export async function executeServerPrintJob(input: {
       outputDirectory: "",
       fileCount: 0,
       error: "Approval gate locked: proof is not approved.",
+    };
+  }
+
+  // "What is approved matches what is printed" (PRD §06): always render from the
+  // immutable snapshot stored on the approved proof. The live saved design is only
+  // a fallback for legacy proofs created before snapshots existed.
+  const approvedDesignState =
+    (proof.design_state as DesignDocumentState | null) ?? input.designState;
+  if (!approvedDesignState) {
+    return {
+      unlocked: false,
+      outputDirectory: "",
+      fileCount: 0,
+      error: "Approved proof has no design snapshot to print from.",
     };
   }
 
@@ -369,7 +384,7 @@ export async function executeServerPrintJob(input: {
   try {
     const { hydratedDesign, csvRows } = await hydrateDesignForPrint(
       admin,
-      input.designState,
+      approvedDesignState,
     );
 
     const generated: GeneratedFileBuffers[] = [];

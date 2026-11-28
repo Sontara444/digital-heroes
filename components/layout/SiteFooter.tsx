@@ -1,88 +1,74 @@
 import Link from "next/link";
+import { BrandMark } from "@/components/layout/BrandMark";
 
-const DIVISION_LINKS = [
-  { name: "Labels & Stickers", slug: "labels-stickers" },
-  { name: "Race & Event Numbers", slug: "race-event-numbers" },
-  { name: "MTB Boards", slug: "mtb-boards" },
-  { name: "Stamps", slug: "stamps" },
-  { name: "Trophies", slug: "trophies" },
-  { name: "Laser-Cut Work", slug: "laser-cut-work" },
+const COLUMNS = [
+  {
+    title: "Products",
+    links: [
+      { label: "Labels & Stickers", href: "/divisions/labels-stickers" },
+      { label: "Race & Event Numbers", href: "/divisions/race-event-numbers" },
+      { label: "MTB Boards", href: "/divisions/mtb-boards" },
+      { label: "Stamps", href: "/divisions/stamps" },
+      { label: "Trophies", href: "/divisions/trophies" },
+      { label: "Laser-Cut Work", href: "/divisions/laser-cut-work" },
+    ],
+  },
+  {
+    title: "Tools",
+    links: [
+      { label: "Instant pricing", href: "/configure" },
+      { label: "Online designer", href: "/designer" },
+      { label: "Work gallery", href: "/gallery" },
+    ],
+  },
+  {
+    title: "Account",
+    links: [
+      { label: "Sign in", href: "/login" },
+      { label: "Create account", href: "/signup" },
+      { label: "Order history", href: "/dashboard/orders" },
+      { label: "Proofs", href: "/dashboard/proofs" },
+    ],
+  },
 ];
 
 export function SiteFooter() {
   return (
-    <footer className="mt-auto border-t border-gray-200 bg-gray-50 text-gray-600">
-      <div className="mx-auto grid max-w-6xl gap-8 px-4 py-12 sm:grid-cols-2 sm:px-6 lg:grid-cols-4">
-        <div>
-          <p className="text-base font-semibold text-gray-900">Digital Heroes</p>
-          <p className="mt-2 text-sm leading-relaxed text-gray-600">
-            Custom web-to-print ordering across six divisions. Instant pricing, online
-            proofing, and automated print-ready files per order.
+    <footer className="mt-auto border-t border-slate-200 bg-white">
+      <div className="mx-auto grid max-w-7xl gap-10 px-4 py-14 sm:px-6 lg:grid-cols-12 lg:px-8">
+        <div className="lg:col-span-4">
+          <BrandMark />
+          <p className="mt-4 max-w-xs text-sm leading-relaxed text-slate-500">
+            Custom print across six specialist divisions — instant pricing, online proofing and
+            print-ready files for every order.
           </p>
         </div>
 
-        <div>
-          <p className="text-sm font-semibold text-gray-900">Print Divisions</p>
-          <ul className="mt-3 space-y-2 text-sm">
-            {DIVISION_LINKS.map((item) => (
-              <li key={item.slug}>
-                <Link
-                  href={`/divisions/${item.slug}`}
-                  className="hover:text-gray-900"
-                >
-                  {item.name}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <div>
-          <p className="text-sm font-semibold text-gray-900">Tools</p>
-          <ul className="mt-3 space-y-2 text-sm">
-            <li>
-              <Link href="/configure" className="hover:text-gray-900">
-                Pricing Calculator
-              </Link>
-            </li>
-            <li>
-              <Link href="/designer" className="hover:text-gray-900">
-                Online Designer
-              </Link>
-            </li>
-            <li>
-              <Link href="/gallery" className="hover:text-gray-900">
-                Work Gallery
-              </Link>
-            </li>
-            <li>
-              <Link href="/dashboard" className="hover:text-gray-900">
-                Customer Dashboard
-              </Link>
-            </li>
-          </ul>
-        </div>
-
-        <div>
-          <p className="text-sm font-semibold text-gray-900">Account</p>
-          <ul className="mt-3 space-y-2 text-sm">
-            <li>
-              <Link href="/login" className="hover:text-gray-900">
-                Sign in
-              </Link>
-            </li>
-            <li>
-              <Link href="/signup" className="hover:text-gray-900">
-                Create Account
-              </Link>
-            </li>
-          </ul>
+        <div className="grid grid-cols-2 gap-8 sm:grid-cols-3 lg:col-span-8">
+          {COLUMNS.map((col) => (
+            <div key={col.title}>
+              <p className="text-sm font-semibold text-slate-900">{col.title}</p>
+              <ul className="mt-4 space-y-2.5 text-sm">
+                {col.links.map((link) => (
+                  <li key={link.href}>
+                    <Link
+                      href={link.href}
+                      className="text-slate-500 transition-colors hover:text-slate-900"
+                    >
+                      {link.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </div>
       </div>
 
-      <div className="border-t border-gray-200 px-4 py-4">
-        <div className="mx-auto max-w-6xl text-xs text-gray-500 sm:px-6">
-          © 2026 Digital Heroes. All rights reserved.
+      <div className="border-t border-slate-100">
+        <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-5 text-xs text-slate-400 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
+          <p>© {new Date().getFullYear()} Digital Heroes. All rights reserved.</p>
+          <p>Prices shown include VAT at 20%.</p>
         </div>
       </div>
     </footer>

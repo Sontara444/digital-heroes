@@ -1,4 +1,5 @@
 import { clampElementToPrintArea, fitTextToBox } from "@/lib/domain/fitting";
+import { isSafeImageDataUrl } from "@/lib/security/svg-safety";
 import type { CanvasElement, DesignDocumentState } from "@/types/domain";
 
 function escapeXml(raw: string): string {
@@ -43,7 +44,12 @@ export function renderDesignToSvg(
   const totalWidth = doc.widthMm + bleed * 2;
   const totalHeight = doc.heightMm + bleed * 2;
 
-  const elementsMarkup = doc.elements
+  // In upload mode the customer's finished artwork replaces the template entirely,
+  // and the print engine prints only that file — so template layers are not drawn,
+  // keeping the preview identical to what is printed (PRD §06).
+  const isUploadMode = doc.mode === "upload" && Boolean(doc.uploadedArtwork);
+
+  const elementsMarkup = (isUploadMode ? [] : doc.elements)
     .map((rawEl) => {
       const el = clampElementToPrintArea(rawEl, doc.printAreaBounds);
       const offsetX = el.xMm + bleed;
@@ -55,7 +61,7 @@ export function renderDesignToSvg(
           ? ` transform="rotate(${el.rotationDeg} ${cx.toFixed(2)} ${cy.toFixed(2)})"`
           : "";
 
-      if (el.kind === "logo" && el.logoDataUrl) {
+      if (el.kind === "logo" && isSafeImageDataUrl(el.logoDataUrl)) {
         return `<g${transform}><image href="${escapeXml(
           el.logoDataUrl,
         )}" x="${offsetX.toFixed(2)}" y="${offsetY.toFixed(2)}" width="${el.widthMm.toFixed(
@@ -128,30 +134,43 @@ export function renderDesignToSvg(
     })
     .join("");
 
-  const uploadBannerMarkup =
-    doc.mode === "upload" && doc.uploadedArtwork
-      ? `<g>
-          <rect x="${(bleed + doc.printAreaBounds.xMm + 4).toFixed(2)}" y="${(
-            bleed +
-            doc.printAreaBounds.yMm +
-            doc.printAreaBounds.heightMm / 2 -
-            14
-          ).toFixed(2)}" width="${Math.max(
-            10,
-            doc.printAreaBounds.widthMm - 8,
-          ).toFixed(
+  const uploadBannerMarkup = (() => {
+    if (!isUploadMode || !doc.uploadedArtwork) return "";
+    const area = doc.printAreaBounds;
+    const boxX = bleed + area.xMm + area.widthMm * 0.06;
+    const boxY = bleed + area.yMm + area.heightMm * 0.18;
+    const boxW = area.widthMm * 0.88;
+    const boxH = area.heightMm * 0.64;
+    const centreX = bleed + area.xMm + area.widthMm / 2;
+    const centreY = bleed + area.yMm + area.heightMm / 2;
+
+    // Middle-truncate long file names and size text so it always fits the box.
+    const rawName = doc.uploadedArtwork.fileName;
+    const fileName =
+      rawName.length > 26 ? `${rawName.slice(0, 14)}…${rawName.slice(-9)}` : rawName;
+    const specLine = `${doc.uploadedArtwork.fileFormat.toUpperCase()} · ${doc.widthMm}×${doc.heightMm}MM · ${doc.dpi} DPI`;
+    const fitFont = (text: string, max: number) =>
+      Math.max(1.2, Math.min(max, (boxW * 0.82) / (Math.max(1, text.length) * 0.62), boxH / 4));
+    const labelSize = fitFont("FINISHED ARTWORK", 4.2);
+    const nameSize = fitFont(fileName, 4);
+    const specSize = fitFont(specLine, 3.2);
+    const gap = Math.max(labelSize, nameSize, specSize) * 1.25;
+
+    return `<g>
+          <rect x="${boxX.toFixed(2)}" y="${boxY.toFixed(2)}" width="${boxW.toFixed(2)}" height="${boxH.toFixed(
             2,
-          )}" height="28" rx="3" fill="#18181B" fill-opacity="0.06" stroke="#18181B" stroke-width="0.6" stroke-dasharray="2 1.5"/>
-          <text x="${(totalWidth / 2).toFixed(2)}" y="${(totalHeight / 2 - 2).toFixed(
+          )}" rx="2" fill="#18181B" fill-opacity="0.04" stroke="#18181B" stroke-width="0.4" stroke-dasharray="2 1.5"/>
+          <text x="${centreX.toFixed(2)}" y="${(centreY - gap).toFixed(2)}" text-anchor="middle" font-family="monospace" font-size="${labelSize.toFixed(
             2,
-          )}" text-anchor="middle" font-family="monospace" font-size="4.2" font-weight="700" fill="#18181B">FINISHED ARTWORK: ${escapeXml(
-            doc.uploadedArtwork.fileName,
-          )}</text>
-          <text x="${(totalWidth / 2).toFixed(2)}" y="${(totalHeight / 2 + 5).toFixed(
+          )}" font-weight="700" fill="#18181B">FINISHED ARTWORK</text>
+          <text x="${centreX.toFixed(2)}" y="${centreY.toFixed(2)}" text-anchor="middle" font-family="monospace" font-size="${nameSize.toFixed(
             2,
-          )}" text-anchor="middle" font-family="monospace" font-size="3.2" fill="#C84B1F">${doc.uploadedArtwork.fileFormat.toUpperCase()} · ${doc.widthMm}×${doc.heightMm}MM · ${doc.dpi} DPI</text>
-        </g>`
-      : "";
+          )}" fill="#18181B">${escapeXml(fileName)}</text>
+          <text x="${centreX.toFixed(2)}" y="${(centreY + gap).toFixed(2)}" text-anchor="middle" font-family="monospace" font-size="${specSize.toFixed(
+            2,
+          )}" fill="#C84B1F">${escapeXml(specLine)}</text>
+        </g>`;
+  })();
 
   const guidesMarkup = options.showPrintGuides
     ? `

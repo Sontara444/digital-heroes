@@ -2,9 +2,10 @@
 
 :root {
   --background: #ffffff;
-  --foreground: #111827;
-  --accent: #b85d3b;
-  --font-geist-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --foreground: #0f172a;
+  --accent: #c84b1f;
+  --font-geist-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
   --font-geist-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
@@ -14,6 +15,18 @@
   --color-accent: var(--accent);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+
+  /* Brand scale built around the Digital Heroes terracotta (#C84B1F = 500). */
+  --color-brand-50: #fdf3ee;
+  --color-brand-100: #fae4d9;
+  --color-brand-200: #f4c4ae;
+  --color-brand-300: #ec9d7e;
+  --color-brand-400: #de714a;
+  --color-brand-500: #c84b1f;
+  --color-brand-600: #a83d18;
+  --color-brand-700: #873115;
+  --color-brand-800: #6c2915;
+  --color-brand-900: #582314;
 }
 
 html {
@@ -24,7 +37,13 @@ body {
   background-color: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans);
+  font-feature-settings: "cv11", "ss01";
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background-color: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 
 @keyframes toast-in {
@@ -58,6 +77,15 @@ body {
   }
 }
 
+@keyframes drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
 .animate-toast-in {
   animation: toast-in 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
@@ -68,4 +96,8 @@ body {
 
 .animate-modal-in {
   animation: modal-in 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-drawer-in {
+  animation: drawer-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }

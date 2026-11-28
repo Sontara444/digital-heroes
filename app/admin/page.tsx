@@ -1,157 +1,219 @@
 import Link from "next/link";
+import { ArrowRight, ClipboardList, FileDown, FileSpreadsheet, PoundSterling, Users } from "lucide-react";
 import { requireAdminUser } from "@/lib/auth/session";
-import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { SignOutButton } from "@/components/auth/SignOutButton";
-import {
-  AdminProductionConsole,
-  type AdminJobRecord,
-  type AdminProductRecord,
-  type AdminUserRecord,
-} from "@/components/admin/AdminProductionConsole";
-import type { PipelineStage } from "@/types/domain";
+import { getAdminJobs, getAdminUsers } from "@/lib/services/admin-console";
+import { formatCurrency } from "@/lib/domain/pricing";
+import { formatDate } from "@/lib/format";
+import { Card, CardHeader, EmptyState, PageHeader, StatCard, TABLE } from "@/components/ui/Panel";
+import { PIPELINE_STAGES, STAGE_LABEL, StageBadge } from "@/components/ui/StatusBadge";
+import { buttonClasses } from "@/components/ui/Button";
 
-export default async function AdminDashboardPage() {
-  // Enforce admin role before returning any HTML so non-admins receive HTTP 307 redirect.
-  const { profile } = await requireAdminUser();
-  const admin = createSupabaseAdminClient();
+export const metadata = { title: "Overview" };
 
-  const [ordersRes, profilesRes, divisionsRes, productsRes, rulesRes, templatesRes, printJobsRes] =
-    await Promise.all([
-      admin
-        .from("orders")
-        .select(
-          "id, order_number, user_id, pipeline_stage, subtotal_ex_vat, total_inc_vat, files_unlocked, is_archived, created_at, order_items(quantity, configuration_snapshot, product_id)",
-        )
-        .order("created_at", { ascending: false }),
-      admin
-        .from("profiles")
-        .select("id, email, full_name, role, account_status, created_at")
-        .order("created_at", { ascending: false }),
-      admin.from("divisions").select("id, name"),
-      admin.from("products").select("id, division_id, name, slug, is_active"),
-      admin
-        .from("pricing_rules")
-        .select("product_id, base_setup_fee, rate_per_sq_cm"),
-      admin
-        .from("product_templates")
-        .select("id, product_id, name, dpi, bleed_mm"),
-      admin
-        .from("print_jobs")
-        .select("order_id, output_directory, print_files(id)"),
-    ]);
+export default async function AdminOverviewPage() {
+  await requireAdminUser();
+  const [jobs, users] = await Promise.all([getAdminJobs(), getAdminUsers()]);
 
-  const userMap = new Map(
-    (profilesRes.data ?? []).map((u) => [u.id, u]),
-  );
-  const divisionMap = new Map(
-    (divisionsRes.data ?? []).map((d) => [d.id, d.name]),
-  );
-  const productMap = new Map(
-    (productsRes.data ?? []).map((p) => [p.id, p]),
-  );
-  const ruleMap = new Map(
-    (rulesRes.data ?? []).map((r) => [r.product_id, r]),
-  );
-  const templateCountMap = new Map<string, number>();
-  for (const tpl of templatesRes.data ?? []) {
-    templateCountMap.set(
-      tpl.product_id,
-      (templateCountMap.get(tpl.product_id) ?? 0) + 1,
-    );
-  }
-  const printJobMap = new Map(
-    (printJobsRes.data ?? []).map((pj) => [
-      pj.order_id,
-      {
-        outputDirectory: pj.output_directory as string,
-        fileCount: Array.isArray(pj.print_files) ? pj.print_files.length : 0,
-      },
-    ]),
-  );
+  const active = jobs.filter((j) => !j.isArchived);
+  const revenueInc = jobs.reduce((s, j) => s + j.totalIncVat, 0);
+  const revenueEx = jobs.reduce((s, j) => s + j.subtotalExVat, 0);
+  const filesReady = jobs.filter((j) => j.filesUnlocked).length;
+  const customers = users.filter((u) => u.role === "customer").length;
 
-  const jobs: AdminJobRecord[] = (ordersRes.data ?? []).map((o) => {
-    const customer = userMap.get(o.user_id);
-    const items = Array.isArray(o.order_items) ? o.order_items : [];
-    const first = items[0] as
-      | {
-          quantity?: number;
-          configuration_snapshot?: Record<string, unknown>;
-          product_id?: string;
-        }
-      | undefined;
-    const snap = first?.configuration_snapshot ?? {};
-    const product = first?.product_id ? productMap.get(first.product_id) : undefined;
-    const divName =
-      String(snap.divisionName ?? "") ||
-      (product ? divisionMap.get(product.division_id) : undefined) ||
-      "Print Division";
-    const pj = printJobMap.get(o.id);
-
-    return {
-      id: o.id,
-      orderNumber: o.order_number,
-      customerEmail: customer?.email ?? "unknown",
-      customerName: customer?.full_name ?? customer?.email ?? "Customer",
-      divisionName: divName,
-      productName: String(snap.productName ?? product?.name ?? "Custom Job"),
-      pipelineStage: o.pipeline_stage as PipelineStage,
-      filesUnlocked: Boolean(o.files_unlocked),
-      isArchived: Boolean(o.is_archived),
-      quantity: Number(first?.quantity ?? snap.quantity ?? 1),
-      totalIncVat: Number(o.total_inc_vat),
-      subtotalExVat: Number(o.subtotal_ex_vat),
-      outputDirectory: pj?.outputDirectory ?? null,
-      fileCount: pj?.fileCount ?? 0,
-      createdAt: o.created_at,
-    };
-  });
-
-  const users: AdminUserRecord[] = (profilesRes.data ?? []).map((u) => ({
-    id: u.id,
-    email: u.email,
-    fullName: u.full_name,
-    role: u.role as "customer" | "admin",
-    accountStatus: u.account_status as AdminUserRecord["accountStatus"],
-    createdAt: u.created_at,
+  const stageCounts = PIPELINE_STAGES.map((stage) => ({
+    stage,
+    count: active.filter((j) => j.pipelineStage === stage).length,
   }));
+  const maxStage = Math.max(1, ...stageCounts.map((s) => s.count));
 
-  const products: AdminProductRecord[] = (productsRes.data ?? []).map((p) => {
-    const rule = ruleMap.get(p.id);
-    return {
-      id: p.id,
-      name: p.name,
-      slug: p.slug,
-      divisionName: divisionMap.get(p.division_id) ?? "Division",
-      isActive: p.is_active,
-      baseSetupFee: Number(rule?.base_setup_fee ?? 0),
-      ratePerSqCm: Number(rule?.rate_per_sq_cm ?? 0),
-      templateCount: templateCountMap.get(p.id) ?? 0,
-    };
-  });
+  const byDivision = new Map<string, { orders: number; units: number; revenue: number }>();
+  for (const job of jobs) {
+    const row = byDivision.get(job.divisionName) ?? { orders: 0, units: 0, revenue: 0 };
+    row.orders += 1;
+    row.units += job.quantity;
+    row.revenue += job.totalIncVat;
+    byDivision.set(job.divisionName, row);
+  }
+  const divisions = Array.from(byDivision.entries()).sort((a, b) => b[1].revenue - a[1].revenue);
+
+  const recent = active.slice(0, 6);
 
   return (
-    <main className="min-h-screen bg-gray-50 text-gray-900">
-      <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
-        <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-gray-200 pb-6">
-          <div>
-            <p className="text-xs font-medium text-[#B85D3B]">Admin Console</p>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-gray-900 sm:text-3xl">
-              Production Pipeline · {profile.fullName ?? profile.email}
-            </h1>
-          </div>
-          <div className="flex items-center gap-3">
-            <Link
-              href="/"
-              className="rounded-md border border-gray-300 bg-white px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
-            >
-              Storefront
+    <>
+      <PageHeader
+        title="Overview"
+        description="Revenue, pipeline health and division throughput at a glance."
+        actions={
+          <>
+            <a href="/api/admin/export/xero" className={buttonClasses("secondary", "md")}>
+              <FileSpreadsheet className="h-4 w-4" />
+              Export Xero CSV
+            </a>
+            <Link href="/admin/orders" className={buttonClasses("dark", "md")}>
+              <ClipboardList className="h-4 w-4" />
+              Manage orders
             </Link>
-            <SignOutButton />
-          </div>
-        </div>
+          </>
+        }
+      />
 
-        <AdminProductionConsole jobs={jobs} users={users} products={products} />
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Gross revenue"
+          value={formatCurrency(revenueInc)}
+          hint="All orders, including VAT"
+          icon={PoundSterling}
+          emphasis
+        />
+        <StatCard
+          label="Net revenue"
+          value={formatCurrency(revenueEx)}
+          hint={`${formatCurrency(revenueInc - revenueEx)} VAT collected`}
+          icon={PoundSterling}
+        />
+        <StatCard
+          label="Orders"
+          value={jobs.length}
+          hint={`${active.length} in the active queue`}
+          icon={ClipboardList}
+          href="/admin/orders"
+        />
+        <StatCard
+          label="Print files ready"
+          value={`${filesReady} / ${jobs.length}`}
+          hint={`${customers} registered customer${customers === 1 ? "" : "s"}`}
+          icon={FileDown}
+          href="/admin/orders"
+        />
       </div>
-    </main>
+
+      <div className="mt-6 grid gap-6 xl:grid-cols-5">
+        <Card className="xl:col-span-2">
+          <CardHeader title="Production pipeline" description="Active orders by stage" />
+          <ul className="space-y-1 p-3">
+            {stageCounts.map(({ stage, count }) => (
+              <li key={stage}>
+                <Link
+                  href={`/admin/orders?stage=${stage}`}
+                  className="group grid grid-cols-[110px_1fr_32px] items-center gap-3 rounded-lg px-2 py-2 text-sm transition-colors hover:bg-slate-50"
+                >
+                  <span className="truncate text-slate-600 group-hover:text-slate-900">
+                    {STAGE_LABEL[stage]}
+                  </span>
+                  <span className="h-2 overflow-hidden rounded-full bg-slate-100">
+                    <span
+                      className="block h-full rounded-full bg-brand-500"
+                      style={{ width: `${(count / maxStage) * 100}%` }}
+                    />
+                  </span>
+                  <span className="text-right font-medium text-slate-900 tabular-nums">{count}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Card>
+
+        <Card className="xl:col-span-3">
+          <CardHeader title="Throughput by division" description="Lifetime orders, units and revenue" />
+          {divisions.length === 0 ? (
+            <EmptyState icon={ClipboardList} title="No orders yet" />
+          ) : (
+            <div className={TABLE.wrapper}>
+              <table className={TABLE.table}>
+                <thead className="bg-slate-50/60">
+                  <tr>
+                    <th className={TABLE.th}>Division</th>
+                    <th className={TABLE.thRight}>Orders</th>
+                    <th className={TABLE.thRight}>Units</th>
+                    <th className={TABLE.thRight}>Revenue</th>
+                    <th className={`${TABLE.th} hidden w-32 sm:table-cell`}>Share</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {divisions.map(([name, stats]) => {
+                    const share = revenueInc > 0 ? (stats.revenue / revenueInc) * 100 : 0;
+                    return (
+                      <tr key={name} className={TABLE.row}>
+                        <td className={`${TABLE.td} font-medium text-slate-900`}>{name}</td>
+                        <td className={TABLE.tdRight}>{stats.orders}</td>
+                        <td className={TABLE.tdRight}>{stats.units.toLocaleString("en-GB")}</td>
+                        <td className={`${TABLE.tdRight} font-medium text-slate-900`}>
+                          {formatCurrency(stats.revenue)}
+                        </td>
+                        <td className={`${TABLE.td} hidden sm:table-cell`}>
+                          <div className="flex items-center gap-2">
+                            <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                              <span
+                                className="block h-full rounded-full bg-slate-700"
+                                style={{ width: `${share}%` }}
+                              />
+                            </span>
+                            <span className="w-9 text-right text-xs text-slate-500 tabular-nums">
+                              {Math.round(share)}%
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      </div>
+
+      <Card className="mt-6">
+        <CardHeader
+          title="Latest orders"
+          action={
+            <Link
+              href="/admin/orders"
+              className="inline-flex items-center gap-1 text-sm font-medium text-brand-600 hover:text-brand-700"
+            >
+              View all
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          }
+        />
+        {recent.length === 0 ? (
+          <EmptyState icon={Users} title="No active orders" description="New orders will appear here." />
+        ) : (
+          <div className={TABLE.wrapper}>
+            <table className={TABLE.table}>
+              <thead className="bg-slate-50/60">
+                <tr>
+                  <th className={TABLE.th}>Order</th>
+                  <th className={TABLE.th}>Customer</th>
+                  <th className={`${TABLE.th} hidden md:table-cell`}>Product</th>
+                  <th className={TABLE.th}>Stage</th>
+                  <th className={TABLE.thRight}>Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {recent.map((j) => (
+                  <tr key={j.id} className={TABLE.row}>
+                    <td className={TABLE.td}>
+                      <span className="font-medium text-slate-900">{j.orderNumber}</span>
+                      <span className="block text-xs text-slate-500">{formatDate(j.createdAt)}</span>
+                    </td>
+                    <td className={`${TABLE.td} max-w-[200px] truncate`}>{j.customerName}</td>
+                    <td className={`${TABLE.td} hidden max-w-[240px] truncate md:table-cell`}>
+                      {j.productName}
+                    </td>
+                    <td className={TABLE.td}>
+                      <StageBadge stage={j.pipelineStage} />
+                    </td>
+                    <td className={`${TABLE.tdRight} font-medium text-slate-900`}>
+                      {formatCurrency(j.totalIncVat)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </>
   );
 }

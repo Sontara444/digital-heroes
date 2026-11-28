@@ -31,7 +31,7 @@ import type {
   Orientation,
   PrintAreaBounds,
 } from "@/types/domain";
-import { Badge } from "@/components/ui/Badge";
+import { ProofStatusBadge } from "@/components/ui/StatusBadge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/components/ui/ToastProvider";
 
@@ -586,15 +586,22 @@ export function WebToPrintDesigner({
   const activeVariableRow =
     csvRows.length > 0 ? csvRows[previewRowIndex % csvRows.length] : undefined;
 
+  // The rendered proof SVG is only displayed in the proof view when no server proof
+  // exists yet. Skip rendering it otherwise: `designDocument` changes on every
+  // pointer move while dragging, and re-rendering the whole SVG there is wasted work.
+  const latestProofSvg = proofs[0]?.previewSvg ?? null;
+  const needsLiveProofSvg = (showProofOverlay || activeTab === "proof") && !latestProofSvg;
   const liveProofSvg = useMemo(
     () =>
-      renderDesignToSvg(designDocument, {
-        includeBleed: false,
-        showPrintGuides: false,
-        variableRow: activeVariableRow,
-        columnMapping,
-      }),
-    [designDocument, activeVariableRow, columnMapping],
+      needsLiveProofSvg
+        ? renderDesignToSvg(designDocument, {
+            includeBleed: false,
+            showPrintGuides: false,
+            variableRow: activeVariableRow,
+            columnMapping,
+          })
+        : "",
+    [needsLiveProofSvg, designDocument, activeVariableRow, columnMapping],
   );
 
   function handleCanvasPointerMove(e: React.PointerEvent<SVGSVGElement>) {
@@ -807,13 +814,13 @@ export function WebToPrintDesigner({
   return (
     <div className="space-y-6">
       {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-gray-200 bg-gray-50 p-4">
-        <div className="flex w-full flex-wrap items-center gap-3 lg:w-auto">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+        <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
           <select
             aria-label="Select product"
             value={bundle.product.slug}
             onChange={(e) => switchProduct(e.target.value)}
-            className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 outline-none transition focus:border-[#B85D3B] focus:ring-2 focus:ring-[#B85D3B]/15 sm:w-auto"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15 sm:w-auto"
           >
             {bundles.map((b) => (
               <option key={b.product.id} value={b.product.slug}>
@@ -827,41 +834,44 @@ export function WebToPrintDesigner({
             value={designTitle}
             onChange={(e) => setDesignTitle(e.target.value)}
             aria-label="Design title"
-            className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none transition focus:border-[#B85D3B] focus:ring-2 focus:ring-[#B85D3B]/15 sm:w-56"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15 sm:w-56"
           />
 
-          <Badge tone="neutral">
-            {widthMm} × {heightMm} mm · {schema.defaultBleedMm}mm Bleed ·{" "}
-            {schema.targetDpi} DPI
-          </Badge>
+          <div className="hidden items-center divide-x divide-slate-200 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-600 md:flex">
+            <span className="px-2.5 py-1.5 font-medium text-slate-900 tabular-nums">
+              {widthMm} × {heightMm} mm
+            </span>
+            <span className="px-2.5 py-1.5">{schema.defaultBleedMm}mm bleed</span>
+            <span className="px-2.5 py-1.5">{schema.targetDpi} DPI</span>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setShowProofOverlay((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium transition-all duration-150 ${
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
               showProofOverlay
-                ? "border-gray-900 bg-gray-900 text-white shadow-xs"
-                : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
+                ? "border-slate-900 bg-slate-900 text-white shadow-xs"
+                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
             }`}
           >
             <Eye className="h-3.5 w-3.5" />
-            {showProofOverlay ? "Editing Guides" : "Preview Proof"}
+            {showProofOverlay ? "Back to editing" : "Preview proof"}
           </button>
 
           <button
             type="button"
             onClick={saveDesignAndGenerateProof}
             disabled={Boolean(busyAction)}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#B85D3B] px-4 py-2 text-xs font-medium text-white shadow-xs transition-all duration-150 hover:bg-[#9E4E30] active:scale-[0.99] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-4 py-2 text-xs font-medium text-white shadow-xs transition-colors hover:bg-brand-600 disabled:opacity-50"
           >
             {busyAction ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <Save className="h-3.5 w-3.5" />
             )}
-            {busyAction ? busyAction : "Save & Generate Proof"}
+            {busyAction ? busyAction : "Save & generate proof"}
           </button>
         </div>
       </div>
@@ -870,42 +880,44 @@ export function WebToPrintDesigner({
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Interactive Constrained Canvas / Live Proof */}
         <div className="lg:col-span-7">
-          <div className="rounded-lg border border-gray-200 bg-white p-5">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 font-mono text-zinc-600">
-                <Lock className="h-3.5 w-3.5 text-[#C84B1F]" />
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-xs">
+              <div className="flex items-center gap-2 text-slate-600">
+                <span className="inline-flex h-2.5 w-4 rounded-sm border border-dashed border-brand-500" aria-hidden />
                 <span>
-                  Print-area locked: {printAreaBounds.widthMm} ×{" "}
-                  {printAreaBounds.heightMm} mm safe zone
+                  Safe print zone{" "}
+                  <span className="font-medium text-slate-900 tabular-nums">
+                    {printAreaBounds.widthMm} × {printAreaBounds.heightMm} mm
+                  </span>
                 </span>
               </div>
               {activeVariableRow && (
-                <div className="flex items-center gap-2 font-mono">
-                  <span className="text-zinc-500">
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-500 tabular-nums">
                     Row {(previewRowIndex % csvRows.length) + 1}/{csvRows.length}
                   </span>
                   <button
                     type="button"
                     onClick={() => setPreviewRowIndex((i) => i + 1)}
-                    className="rounded border border-zinc-300 px-2 py-0.5 text-[11px] font-semibold hover:border-zinc-950"
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
                   >
-                    Next Row →
+                    Next row →
                   </button>
                 </div>
               )}
             </div>
 
             {showProofOverlay || activeTab === "proof" ? (
-              <div className="flex min-h-[340px] items-center justify-center rounded-xl border border-zinc-200 bg-[#F4F2ED] p-6">
+              <div className="flex min-h-[420px] items-center justify-center bg-slate-100 bg-[radial-gradient(circle,#cbd5e1_1px,transparent_1px)] [background-size:16px_16px] p-8">
                 <div
-                  className="max-h-[440px] w-full max-w-[520px] overflow-hidden rounded shadow-md [&_svg]:h-auto [&_svg]:w-full"
+                  className="max-h-[480px] w-full max-w-[560px] overflow-hidden rounded-sm shadow-xl shadow-slate-400/30 [&_svg]:h-auto [&_svg]:w-full"
                   dangerouslySetInnerHTML={{
                     __html: latestProof?.previewSvg ?? liveProofSvg,
                   }}
                 />
               </div>
             ) : (
-              <div className="flex min-h-[340px] items-center justify-center rounded-xl border border-dashed border-zinc-300 bg-[#F4F2ED] p-6">
+              <div className="flex min-h-[420px] items-center justify-center bg-slate-100 bg-[radial-gradient(circle,#cbd5e1_1px,transparent_1px)] [background-size:16px_16px] p-8">
                 <svg
                   ref={canvasSvgRef}
                   viewBox={`0 0 ${widthMm} ${heightMm}`}
@@ -916,7 +928,7 @@ export function WebToPrintDesigner({
                   onPointerLeave={() => {
                     dragStateRef.current = null;
                   }}
-                  className="max-h-[440px] w-full max-w-[520px] touch-none select-none rounded shadow-md"
+                  className="max-h-[480px] w-full max-w-[560px] touch-none select-none rounded-sm shadow-xl shadow-slate-400/30"
                   style={{ backgroundColor: backgroundColorHex }}
                 >
                   {/* Safe Printable Zone Guide */}
@@ -1086,13 +1098,13 @@ export function WebToPrintDesigner({
 
         {/* Right: Mode Tabs & Inspector */}
         <div className="space-y-4 lg:col-span-5">
-          <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-gray-200 bg-gray-50 p-1.5 sm:grid-cols-4">
+          <div role="tablist" aria-label="Designer tools" className="grid grid-cols-4 gap-1 rounded-xl bg-slate-200/60 p-1">
             {(
               [
                 { id: "edit", label: "Canvas", icon: Layers },
                 { id: "upload", label: "Upload", icon: FileUp },
-                { id: "csv", label: "CSV Data", icon: FileSpreadsheet },
-                { id: "proof", label: `Proof (${proofs.length})`, icon: ShieldCheck },
+                { id: "csv", label: "CSV data", icon: FileSpreadsheet },
+                { id: "proof", label: `Proofs${proofs.length ? ` (${proofs.length})` : ""}`, icon: ShieldCheck },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -1100,11 +1112,13 @@ export function WebToPrintDesigner({
                 <button
                   key={tab.id}
                   type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center justify-center gap-1 rounded-md px-2 py-2 text-xs font-medium transition-all duration-150 ${
+                  className={`flex flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-[11px] font-medium transition-colors sm:flex-row sm:text-xs ${
                     activeTab === tab.id
-                      ? "bg-gray-900 text-white shadow-xs"
-                      : "text-gray-700 hover:bg-white"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -1115,24 +1129,24 @@ export function WebToPrintDesigner({
           </div>
 
           {activeTab === "edit" && (
-            <div className="space-y-4 rounded-lg border border-gray-200 bg-white p-5">
+            <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={addTextElement}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-gray-50 px-3 py-1.5 text-xs font-medium text-gray-800 transition-colors hover:bg-gray-100"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Add Text
+                    Add text
                   </button>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-gray-300 bg-gray-50 px-3 py-1.5 text-xs font-medium text-gray-800 transition-colors hover:bg-gray-100">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100">
                     {busyAction === "Uploading logo..." ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <ImagePlus className="h-3.5 w-3.5" />
                     )}
-                    {busyAction === "Uploading logo..." ? "Uploading..." : "Upload Logo"}
+                    {busyAction === "Uploading logo..." ? "Uploading..." : "Upload logo"}
                     <input
                       type="file"
                       accept=".png,.svg,.jpg,.jpeg"
@@ -1143,23 +1157,23 @@ export function WebToPrintDesigner({
                   </label>
                 </div>
 
-                <label className="flex items-center gap-2 font-mono text-[11px] text-gray-600">
-                  Base
+                <label className="flex items-center gap-2 text-xs text-slate-600">
+                  Background
                   <input
                     type="color"
                     value={backgroundColorHex}
                     onChange={(e) => setBackgroundColorHex(e.target.value)}
-                    className="h-7 w-7 cursor-pointer rounded border border-gray-300"
+                    className="h-7 w-7 cursor-pointer rounded border border-slate-300"
                   />
                 </label>
               </div>
 
               {selectedElement ? (
-                <div className="space-y-3 border-t border-gray-100 pt-4">
+                <div className="space-y-3 border-t border-slate-100 pt-4">
                   <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold uppercase text-gray-700">
-                      <Type className="h-3.5 w-3.5 text-[#B85D3B]" />
-                      {selectedElement.kind === "logo" ? "Logo Layer" : "Text Layer"}
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      <Type className="h-3.5 w-3.5 text-brand-600" />
+                      {selectedElement.kind === "logo" ? "Logo layer" : "Text layer"}
                     </span>
                     <button
                       type="button"
@@ -1181,7 +1195,7 @@ export function WebToPrintDesigner({
                             text: e.target.value,
                           })
                         }
-                        className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm font-medium outline-none focus:border-[#B85D3B] focus:ring-2 focus:ring-[#B85D3B]/15"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15"
                       />
 
                       <div className="grid grid-cols-3 gap-2">
@@ -1192,7 +1206,7 @@ export function WebToPrintDesigner({
                               fontFamily: e.target.value as CanvasElement["fontFamily"],
                             })
                           }
-                          className="rounded-md border border-gray-300 px-2 py-1.5 text-xs font-medium outline-none focus:border-[#B85D3B]"
+                          className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-medium outline-none focus:border-brand-500"
                         >
                           <option value="display">Display</option>
                           <option value="sans">Sans</option>
@@ -1210,7 +1224,7 @@ export function WebToPrintDesigner({
                               maxFontSizePt: Number(e.target.value),
                             })
                           }
-                          className="rounded-md border border-gray-300 px-2 py-1.5 font-mono text-xs outline-none focus:border-[#B85D3B]"
+                          className="rounded-lg border border-slate-300 px-2 py-1.5 font-mono text-xs outline-none focus:border-brand-500"
                           title="Target Font Size (pt)"
                         />
 
@@ -1222,15 +1236,15 @@ export function WebToPrintDesigner({
                               colorHex: e.target.value,
                             })
                           }
-                          className="h-8 w-full cursor-pointer rounded-md border border-gray-300"
+                          className="h-8 w-full cursor-pointer rounded-lg border border-slate-300"
                         />
                       </div>
                     </>
                   )}
 
-                  <div className="grid grid-cols-2 gap-2 font-mono text-xs">
+                  <div className="grid grid-cols-2 gap-2 text-xs">
                     <label className="block">
-                      <span className="text-gray-500">X (mm)</span>
+                      <span className="text-slate-500">X (mm)</span>
                       <input
                         type="number"
                         value={selectedElement.xMm}
@@ -1239,11 +1253,11 @@ export function WebToPrintDesigner({
                             xMm: Number(e.target.value),
                           })
                         }
-                        className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1 outline-none focus:border-[#B85D3B]"
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 outline-none focus:border-brand-500"
                       />
                     </label>
                     <label className="block">
-                      <span className="text-gray-500">Y (mm)</span>
+                      <span className="text-slate-500">Y (mm)</span>
                       <input
                         type="number"
                         value={selectedElement.yMm}
@@ -1252,11 +1266,11 @@ export function WebToPrintDesigner({
                             yMm: Number(e.target.value),
                           })
                         }
-                        className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1 outline-none focus:border-[#B85D3B]"
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 outline-none focus:border-brand-500"
                       />
                     </label>
                     <label className="block">
-                      <span className="text-gray-500">Width (mm)</span>
+                      <span className="text-slate-500">Width (mm)</span>
                       <input
                         type="number"
                         value={selectedElement.widthMm}
@@ -1265,11 +1279,11 @@ export function WebToPrintDesigner({
                             widthMm: Number(e.target.value),
                           })
                         }
-                        className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1 outline-none focus:border-[#B85D3B]"
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 outline-none focus:border-brand-500"
                       />
                     </label>
                     <label className="block">
-                      <span className="text-gray-500">Height (mm)</span>
+                      <span className="text-slate-500">Height (mm)</span>
                       <input
                         type="number"
                         value={selectedElement.heightMm}
@@ -1278,12 +1292,12 @@ export function WebToPrintDesigner({
                             heightMm: Number(e.target.value),
                           })
                         }
-                        className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1 outline-none focus:border-[#B85D3B]"
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 outline-none focus:border-brand-500"
                       />
                     </label>
                   </div>
 
-                  <label className="flex items-center gap-2 font-mono text-xs text-gray-600">
+                  <label className="flex items-center gap-2 text-xs text-slate-600">
                     <RotateCw className="h-3.5 w-3.5" />
                     Rotate ({selectedElement.rotationDeg}°)
                     <input
@@ -1296,12 +1310,12 @@ export function WebToPrintDesigner({
                           rotationDeg: Number(e.target.value),
                         })
                       }
-                      className="flex-1 accent-[#B85D3B]"
+                      className="flex-1 accent-brand-500"
                     />
                   </label>
                 </div>
               ) : (
-                <p className="py-4 text-center text-xs text-gray-500">
+                <p className="py-4 text-center text-xs text-slate-500">
                   Click any element on the canvas to edit or drag within the safe
                   printable zone.
                 </p>
@@ -1310,22 +1324,22 @@ export function WebToPrintDesigner({
           )}
 
           {activeTab === "upload" && (
-            <div className="rounded-lg border border-gray-200 bg-white p-5">
-              <h3 className="text-sm font-semibold text-gray-900">
-                Upload Finished Artwork (PDF, SVG, AI, PNG)
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+              <h3 className="text-sm font-semibold text-slate-900">
+                Upload finished artwork
               </h3>
-              <p className="mt-1 text-xs text-gray-600">
+              <p className="mt-1 text-xs text-slate-600">
                 Already have press-ready files? Upload directly instead of building in
                 the canvas editor.
               </p>
 
-              <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-gray-300 bg-gray-50 p-6 text-center transition hover:border-[#B85D3B] hover:bg-orange-50/20">
+              <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 p-6 text-center transition hover:border-brand-500 hover:bg-brand-50/20">
                 {busyAction === "Uploading artwork..." ? (
-                  <Loader2 className="h-7 w-7 animate-spin text-[#B85D3B]" />
+                  <Loader2 className="h-7 w-7 animate-spin text-brand-600" />
                 ) : (
-                  <FileUp className="h-7 w-7 text-[#B85D3B]" />
+                  <FileUp className="h-7 w-7 text-brand-600" />
                 )}
-                <span className="mt-2 text-xs font-medium text-gray-900">
+                <span className="mt-2 text-xs font-medium text-slate-900">
                   {busyAction === "Uploading artwork..."
                     ? "Validating & uploading file..."
                     : "Choose PDF, SVG, AI, or PNG (max 25 MB)"}
@@ -1362,32 +1376,32 @@ export function WebToPrintDesigner({
           )}
 
           {activeTab === "csv" && (
-            <div className="space-y-4 rounded-lg border border-gray-200 bg-white p-5">
+            <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-semibold text-gray-900">
-                    CSV Variable-Data Merge
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Variable-data merge
                   </h3>
-                  <p className="mt-1 text-xs text-gray-600">
+                  <p className="mt-1 text-xs text-slate-600">
                     Server engine outputs one fitted artwork file per CSV row.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={loadSampleRaceCsv}
-                  className="rounded-md border border-gray-300 bg-white px-2.5 py-1 font-mono text-[11px] font-medium text-gray-700 transition-colors hover:bg-gray-50"
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-50"
                 >
-                  Load Sample CSV
+                  Load sample
                 </button>
               </div>
 
-              <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-gray-300 bg-gray-50 p-4 text-center transition hover:border-[#B85D3B] hover:bg-orange-50/20">
+              <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center transition hover:border-brand-500 hover:bg-brand-50/20">
                 {busyAction === "Parsing CSV..." ? (
-                  <Loader2 className="h-5 w-5 animate-spin text-[#B85D3B]" />
+                  <Loader2 className="h-5 w-5 animate-spin text-brand-600" />
                 ) : (
-                  <FileSpreadsheet className="h-5 w-5 text-[#B85D3B]" />
+                  <FileSpreadsheet className="h-5 w-5 text-brand-600" />
                 )}
-                <span className="mt-1.5 text-xs font-medium text-gray-800">
+                <span className="mt-1.5 text-xs font-medium text-slate-800">
                   {busyAction === "Parsing CSV..."
                     ? "Parsing CSV rows..."
                     : "Upload .csv roster / numbering sheet"}
@@ -1402,9 +1416,9 @@ export function WebToPrintDesigner({
               </label>
 
               {csvHeaders.length > 0 && (
-                <div className="space-y-2 border-t border-gray-100 pt-3">
-                  <p className="font-mono text-xs font-semibold text-gray-700">
-                    Map CSV Columns ({csvRowCount || csvRows.length} total rows):
+                <div className="space-y-2 border-t border-slate-100 pt-3">
+                  <p className="text-xs font-semibold text-slate-700">
+                    Map CSV columns ({csvRowCount || csvRows.length} total rows):
                   </p>
                   {elements
                     .filter((el) => el.placeholderKey)
@@ -1413,7 +1427,7 @@ export function WebToPrintDesigner({
                         key={el.id}
                         className="flex items-center justify-between gap-2 text-xs"
                       >
-                        <span className="font-mono text-gray-600">
+                        <span className="font-mono text-slate-600">
                           {el.placeholderKey}
                         </span>
                         <select
@@ -1424,7 +1438,7 @@ export function WebToPrintDesigner({
                               [el.placeholderKey!]: e.target.value,
                             }))
                           }
-                          className="rounded-md border border-gray-300 px-2 py-1 font-mono text-xs outline-none focus:border-[#B85D3B]"
+                          className="rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs outline-none focus:border-brand-500"
                         >
                           <option value="">(Static text)</option>
                           {csvHeaders.map((h) => (
@@ -1441,26 +1455,26 @@ export function WebToPrintDesigner({
           )}
 
           {activeTab === "proof" && (
-            <div className="space-y-4 rounded-lg border border-gray-200 bg-white p-5">
+            <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-gray-900">
-                  Versioned Proof &amp; Approval Gate
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Proof versions
                 </h3>
                 <button
                   type="button"
                   onClick={generateNextProofVersion}
                   disabled={Boolean(busyAction)}
-                  className="inline-flex items-center gap-1 rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
                 >
                   {busyAction === "Generating next proof..." && (
                     <Loader2 className="h-3 w-3 animate-spin" />
                   )}
-                  + New Version
+                  + New version
                 </button>
               </div>
 
               {proofs.length === 0 ? (
-                <p className="text-xs leading-relaxed text-gray-600">
+                <p className="text-xs leading-relaxed text-slate-600">
                   Click <strong>Save &amp; Generate Proof</strong> above to create Proof{" "}
                   <span className="font-mono">v1</span>. Print-ready production files
                   remain locked until a proof version is approved.
@@ -1470,27 +1484,17 @@ export function WebToPrintDesigner({
                   {proofs.map((proof) => (
                     <div
                       key={proof.id}
-                      className="rounded-md border border-gray-200 bg-gray-50 p-3.5"
+                      className="rounded-lg border border-slate-200 bg-slate-50 p-3.5"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-mono text-xs font-semibold text-gray-900">
-                          Proof {proof.versionLabel}
+                        <span className="text-sm font-semibold text-slate-900">
+                          Version {proof.versionLabel}
                         </span>
-                        <Badge
-                          tone={
-                            proof.status === "approved"
-                              ? "success"
-                              : proof.status === "changes_requested"
-                                ? "warning"
-                                : "accent"
-                          }
-                        >
-                          {proof.status.replace("_", " ")}
-                        </Badge>
+                        <ProofStatusBadge status={proof.status} />
                       </div>
 
                       {proof.revisionNotes && (
-                        <p className="mt-2 font-mono text-xs text-amber-800">
+                        <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
                           Note: {proof.revisionNotes}
                         </p>
                       )}
@@ -1507,10 +1511,10 @@ export function WebToPrintDesigner({
                                 })
                               }
                               disabled={Boolean(busyAction)}
-                              className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-emerald-700 px-3 py-2 text-xs font-medium text-white shadow-xs transition-all duration-150 hover:bg-emerald-800 active:scale-[0.99] disabled:opacity-50"
+                              className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-medium text-white shadow-xs transition-colors hover:bg-emerald-800 disabled:opacity-50"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
-                              Approve Proof {proof.versionLabel}
+                              Approve {proof.versionLabel}
                             </button>
                           </div>
                           <div className="flex flex-col gap-2 sm:flex-row">
@@ -1519,7 +1523,7 @@ export function WebToPrintDesigner({
                               value={revisionNoteInput}
                               onChange={(e) => setRevisionNoteInput(e.target.value)}
                               placeholder="Revision notes (if requesting changes)..."
-                              className="flex-1 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#B85D3B]"
+                              className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-brand-500"
                             />
                             <button
                               type="button"
@@ -1531,7 +1535,7 @@ export function WebToPrintDesigner({
                                 });
                               }}
                               disabled={Boolean(busyAction)}
-                              className="inline-flex items-center justify-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-50"
+                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-50"
                             >
                               <MessageSquareWarning className="h-3.5 w-3.5" />
                               Revise
@@ -1547,16 +1551,23 @@ export function WebToPrintDesigner({
           )}
 
           {/* Checkout Gate Card */}
-          <div className="rounded-lg border border-gray-200 bg-gray-50 p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-gray-600">
-                Order Total ({quantity} units)
-              </span>
-              <span className="text-lg font-semibold text-gray-900 tabular-nums">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <div className="flex items-end justify-between">
+              <div>
+                <p className="text-xs font-medium text-slate-500">Order total</p>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  {quantity.toLocaleString("en-GB")} units · inc. VAT
+                </p>
+              </div>
+              <span className="text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">
                 {formatCurrency(priceBreakdown.totalIncVat)}
               </span>
             </div>
-            <p className="mt-1 text-xs text-gray-500">
+            <p
+              className={`mt-3 flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs ${
+                approvedProof ? "bg-emerald-50 text-emerald-800" : "bg-slate-50 text-slate-600"
+              }`}
+            >
               {approvedProof
                 ? `Proof ${approvedProof.versionLabel} approved — ready for checkout.`
                 : "Approve a proof version to unlock checkout and print files."}
@@ -1566,19 +1577,19 @@ export function WebToPrintDesigner({
                 href={`/checkout?designId=${savedDesignId}&proofId=${approvedProof.id}&qty=${quantity}&mat=${encodeURIComponent(
                   material?.code ?? "std",
                 )}&w=${widthMm}&h=${heightMm}`}
-                className="mt-4 flex w-full items-center justify-center gap-2 rounded-md bg-[#B85D3B] px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-all duration-150 hover:bg-[#9E4E30] active:scale-[0.99]"
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-brand-600"
               >
-                Proceed to Checkout
+                Proceed to checkout
                 <ArrowRight className="h-4 w-4" />
               </Link>
             ) : (
               <button
                 type="button"
                 disabled
-                className="mt-4 flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-md border border-gray-200 bg-white px-4 py-2.5 text-xs font-medium text-gray-400"
+                className="mt-4 flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-medium text-slate-400"
               >
                 <Lock className="h-3.5 w-3.5" />
-                Approve Proof to Unlock Checkout
+                Approve a proof to unlock checkout
               </button>
             )}
           </div>
@@ -1634,7 +1645,7 @@ export function WebToPrintDesigner({
           value={modalRevisionNote}
           onChange={(e) => setModalRevisionNote(e.target.value)}
           placeholder="Describe the changes needed..."
-          className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none transition focus:border-[#B85D3B] focus:ring-2 focus:ring-[#B85D3B]/15"
+          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15"
         />
       </ConfirmDialog>
     </div>

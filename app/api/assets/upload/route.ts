@@ -1,12 +1,23 @@
 import { NextResponse } from "next/server";
 import Papa from "papaparse";
 import sharp from "sharp";
-import { getCurrentSession } from "@/lib/auth/session";
+import { getAuthorizedApiSession } from "@/lib/auth/session";
+import { RATE_LIMITS, enforceRateLimit } from "@/lib/security/rate-limit";
+import { rejectOversizedBody } from "@/lib/security/request-guards";
+import { containsActiveSvgContent } from "@/lib/security/svg-safety";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 const ALLOWED_ARTWORK_EXTS = new Set(["pdf", "svg", "ai", "png"]);
+const ARTWORK_MIME_TYPES: Record<string, string> = {
+  pdf: "application/pdf",
+  svg: "image/svg+xml",
+  ai: "application/postscript",
+  png: "image/png",
+};
 const ALLOWED_LOGO_EXTS = new Set(["png", "svg", "jpg", "jpeg"]);
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+// Allows for multipart boundaries and the small `kind` field on top of the file.
+const MAX_REQUEST_BYTES = MAX_UPLOAD_BYTES + 1024 * 1024;
 
 function getExtension(fileName: string): string {
   const parts = fileName.toLowerCase().split(".");
@@ -19,7 +30,14 @@ function getExtension(fileName: string): string {
  * while returning a lightweight preview thumbnail for the browser canvas.
  */
 export async function POST(request: Request) {
-  const session = await getCurrentSession();
+  const limited = await enforceRateLimit(request, RATE_LIMITS.assetsUpload);
+  if (limited) return limited;
+
+  // Reject oversized uploads before formData() buffers the whole body.
+  const tooLarge = rejectOversizedBody(request, MAX_REQUEST_BYTES);
+  if (tooLarge) return tooLarge;
+
+  const session = await getAuthorizedApiSession(["customer", "admin"]);
   if (!session) {
     return NextResponse.json(
       { error: "Please sign in to upload artwork or CSV files." },
@@ -47,6 +65,16 @@ export async function POST(request: Request) {
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+
+    if (ext === "svg" && containsActiveSvgContent(buffer)) {
+      return NextResponse.json(
+        {
+          error:
+            "This SVG contains scripts or embedded content that can't be printed. Please export a plain SVG or a PDF.",
+        },
+        { status: 400 },
+      );
+    }
     const admin = createSupabaseAdminClient();
 
     if (kind === "csv_data") {
@@ -160,7 +188,9 @@ export async function POST(request: Request) {
     const { error: uploadErr } = await admin.storage
       .from("design-uploads")
       .upload(storagePath, buffer, {
-        contentType: file.type || "application/octet-stream",
+        // Derive the stored MIME type from the validated extension rather than
+        // trusting the client-supplied `file.type` (e.g. text/html).
+        contentType: ARTWORK_MIME_TYPES[ext] ?? "application/octet-stream",
         upsert: true,
       });
 

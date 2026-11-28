@@ -4,18 +4,13 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
+import { STOREFRONT_NAV } from "@/components/layout/HeaderNavLinks";
+import { buttonClasses } from "@/components/ui/Button";
 
 interface MobileNavMenuProps {
   role: "visitor" | "customer" | "admin";
   userLabel: string | null;
 }
-
-const NAV_ITEMS = [
-  { href: "/#divisions", label: "Divisions" },
-  { href: "/configure", label: "Pricing Calculator" },
-  { href: "/designer", label: "Designer" },
-  { href: "/gallery", label: "Gallery" },
-];
 
 export function MobileNavMenu({ role, userLabel }: MobileNavMenuProps) {
   const pathname = usePathname();
@@ -30,14 +25,9 @@ export function MobileNavMenu({ role, userLabel }: MobileNavMenuProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open]);
 
-  const accountHref =
-    role === "admin" ? "/admin" : role === "customer" ? "/dashboard" : "/login";
+  const accountHref = role === "admin" ? "/admin" : role === "customer" ? "/dashboard" : "/login";
   const accountLabel =
-    role === "admin"
-      ? "Admin Console"
-      : role === "customer"
-        ? "Dashboard"
-        : "Sign in";
+    role === "admin" ? "Admin console" : role === "customer" ? "My dashboard" : "Sign in";
 
   return (
     <div className="md:hidden">
@@ -46,53 +36,51 @@ export function MobileNavMenu({ role, userLabel }: MobileNavMenuProps) {
         onClick={() => setOpen((prev) => !prev)}
         aria-label={open ? "Close navigation menu" : "Open navigation menu"}
         aria-expanded={open}
-        className="inline-flex h-10 w-10 items-center justify-center rounded-md border border-gray-300 bg-white text-gray-700 transition-colors hover:bg-gray-50"
+        className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-700 transition-colors hover:bg-slate-100"
       >
         {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
       </button>
 
       {open && (
-        <div className="animate-toast-in absolute inset-x-0 top-16 z-40 border-b border-gray-200 bg-white px-4 py-4 shadow-lg">
-          <nav aria-label="Mobile navigation" className="flex flex-col gap-1">
-            {NAV_ITEMS.map((item) => {
+        <div className="animate-toast-in absolute inset-x-0 top-16 z-40 border-b border-slate-200 bg-white px-4 pb-5 pt-3 shadow-lg">
+          <nav aria-label="Mobile navigation" className="flex flex-col gap-0.5">
+            {STOREFRONT_NAV.map((item) => {
               const isActive = item.href !== "/#divisions" && pathname === item.href;
               return (
                 <Link
                   key={item.href}
                   href={item.href}
                   onClick={() => setOpen(false)}
-                  className={`rounded-md px-3 py-2.5 text-sm font-medium transition-colors ${
-                    isActive
-                      ? "bg-orange-50 text-[#9E4E30]"
-                      : "text-gray-800 hover:bg-gray-100"
+                  className={`rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                    isActive ? "bg-slate-100 text-slate-900" : "text-slate-700 hover:bg-slate-50"
                   }`}
                 >
                   {item.label}
                 </Link>
               );
             })}
-            <div className="my-2 border-t border-gray-200" />
+            <div className="my-3 border-t border-slate-100" />
             {userLabel && (
-              <p className="truncate px-3 py-1 text-xs text-gray-500">
-                Signed in as {userLabel}
-              </p>
+              <p className="truncate px-3 pb-2 text-xs text-slate-500">Signed in as {userLabel}</p>
             )}
-            <Link
-              href={accountHref}
-              onClick={() => setOpen(false)}
-              className="rounded-md bg-gray-900 px-3 py-2.5 text-center text-sm font-medium text-white transition-colors hover:bg-gray-800"
-            >
-              {accountLabel}
-            </Link>
-            {role === "visitor" && (
+            <div className="grid gap-2">
               <Link
-                href="/signup"
+                href={accountHref}
                 onClick={() => setOpen(false)}
-                className="mt-1 rounded-md border border-gray-300 bg-white px-3 py-2.5 text-center text-sm font-medium text-gray-800 transition-colors hover:bg-gray-50"
+                className={buttonClasses(role === "visitor" ? "secondary" : "dark", "lg", "w-full")}
               >
-                Sign up
+                {accountLabel}
               </Link>
-            )}
+              {role === "visitor" && (
+                <Link
+                  href="/signup"
+                  onClick={() => setOpen(false)}
+                  className={buttonClasses("primary", "lg", "w-full")}
+                >
+                  Create an account
+                </Link>
+              )}
+            </div>
           </nav>
         </div>
       )}

@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { z } from "zod";
-import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
 import { useToast } from "@/components/ui/ToastProvider";
 
 const loginSchema = z.object({
@@ -33,7 +33,9 @@ function getSafeNextPath(rawNext: string | null): string | null {
 }
 
 const INPUT_CLASS =
-  "w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none transition focus:border-[#B85D3B] focus:ring-2 focus:ring-[#B85D3B]/15";
+  "w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-xs outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15";
+
+const LABEL_CLASS = "mb-1.5 block text-sm font-medium text-slate-700";
 
 export function AuthForm({ mode }: AuthFormProps) {
   const searchParams = useSearchParams();
@@ -115,34 +117,32 @@ export function AuthForm({ mode }: AuthFormProps) {
   const displayedError = errorMsg ?? initialBannerError;
 
   return (
-    <div className="w-full max-w-md rounded-xl border border-gray-200 bg-white p-6 shadow-xs sm:p-8">
-      <div className="mb-6">
-        <h1 className="text-2xl font-semibold text-gray-900">
-          {isSignup ? "Create an account" : "Sign in"}
+    <div className="w-full">
+      <div className="mb-8">
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
+          {isSignup ? "Create your account" : "Welcome back"}
         </h1>
-        <p className="mt-1 text-sm text-gray-600">
+        <p className="mt-2 text-sm text-slate-500">
           {isSignup
-            ? "Save designs, approve proofs, and reorder past jobs."
-            : "Access your Digital Heroes account."}
+            ? "Save designs, approve proofs and reorder past jobs."
+            : "Sign in to manage your orders, proofs and saved designs."}
         </p>
       </div>
 
       {displayedError && (
         <div
           role="alert"
-          className="mb-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+          className="mb-5 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800"
         >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           {displayedError}
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
         {isSignup && (
           <div>
-            <label
-              htmlFor="auth-full-name"
-              className="mb-1 block text-sm font-medium text-gray-700"
-            >
+            <label htmlFor="auth-full-name" className={LABEL_CLASS}>
               Full name
             </label>
             <input
@@ -159,10 +159,7 @@ export function AuthForm({ mode }: AuthFormProps) {
         )}
 
         <div>
-          <label
-            htmlFor="auth-email"
-            className="mb-1 block text-sm font-medium text-gray-700"
-          >
+          <label htmlFor="auth-email" className={LABEL_CLASS}>
             Email address
           </label>
           <input
@@ -178,10 +175,7 @@ export function AuthForm({ mode }: AuthFormProps) {
         </div>
 
         <div>
-          <label
-            htmlFor="auth-password"
-            className="mb-1 block text-sm font-medium text-gray-700"
-          >
+          <label htmlFor="auth-password" className={LABEL_CLASS}>
             Password
           </label>
           <div className="relative">
@@ -193,63 +187,48 @@ export function AuthForm({ mode }: AuthFormProps) {
               minLength={8}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimum 8 characters"
+              placeholder={isSignup ? "At least 8 characters" : "Enter your password"}
               className={`${INPUT_CLASS} pr-10`}
             />
             <button
               type="button"
               onClick={() => setShowPassword((prev) => !prev)}
               aria-label={showPassword ? "Hide password" : "Show password"}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-gray-400 transition-colors hover:text-gray-700"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-400 transition-colors hover:text-slate-700"
             >
-              {showPassword ? (
-                <EyeOff className="h-4 w-4" />
-              ) : (
-                <Eye className="h-4 w-4" />
-              )}
+              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
+          {isSignup && (
+            <p className="mt-1.5 text-xs text-slate-500">Use 8 or more characters.</p>
+          )}
         </div>
 
         <button
           type="submit"
           disabled={submitting}
-          className="flex w-full items-center justify-center gap-2 rounded-md bg-[#B85D3B] px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-all duration-150 hover:bg-[#9E4E30] active:scale-[0.99] disabled:opacity-50"
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-60"
         >
           {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
           {submitting
             ? isSignup
-              ? "Creating account..."
-              : "Signing in..."
+              ? "Creating account…"
+              : "Signing in…"
             : isSignup
               ? "Create account"
               : "Sign in"}
         </button>
       </form>
 
-      <div className="mt-6 border-t border-gray-100 pt-4 text-center text-sm text-gray-600">
-        {isSignup ? (
-          <>
-            Already have an account?{" "}
-            <Link
-              href="/login"
-              className="font-medium text-gray-900 underline underline-offset-4 hover:text-[#B85D3B]"
-            >
-              Sign in
-            </Link>
-          </>
-        ) : (
-          <>
-            Need an account?{" "}
-            <Link
-              href="/signup"
-              className="font-medium text-gray-900 underline underline-offset-4 hover:text-[#B85D3B]"
-            >
-              Sign up
-            </Link>
-          </>
-        )}
-      </div>
+      <p className="mt-8 text-center text-sm text-slate-500">
+        {isSignup ? "Already have an account? " : "New to Digital Heroes? "}
+        <Link
+          href={isSignup ? "/login" : "/signup"}
+          className="font-semibold text-brand-600 hover:text-brand-700"
+        >
+          {isSignup ? "Sign in" : "Create an account"}
+        </Link>
+      </p>
     </div>
   );
 }

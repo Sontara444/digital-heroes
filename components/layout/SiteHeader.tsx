@@ -1,7 +1,11 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { ArrowRight, LayoutDashboard } from "lucide-react";
 import { getCurrentSession } from "@/lib/auth/session";
 import { MobileNavMenu } from "@/components/layout/MobileNavMenu";
+import { BrandMark } from "@/components/layout/BrandMark";
+import { HeaderNavLinks } from "@/components/layout/HeaderNavLinks";
+import { buttonClasses } from "@/components/ui/Button";
 
 async function HeaderAccountActions() {
   const session = await getCurrentSession();
@@ -10,28 +14,24 @@ async function HeaderAccountActions() {
 
   return (
     <>
-      <div className="hidden items-center gap-4 md:flex">
+      <div className="hidden items-center gap-2 md:flex">
         {role === "visitor" ? (
           <>
-            <Link
-              href="/login"
-              className="rounded-md px-2.5 py-1.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-900"
-            >
+            <Link href="/login" className={buttonClasses("ghost", "md")}>
               Sign in
             </Link>
-            <Link
-              href="/signup"
-              className="rounded-md bg-[#B85D3B] px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#9E4E30]"
-            >
-              Sign up
+            <Link href="/signup" className={buttonClasses("primary", "md")}>
+              Get started
+              <ArrowRight className="h-4 w-4" />
             </Link>
           </>
         ) : (
           <Link
             href={role === "admin" ? "/admin" : "/dashboard"}
-            className="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-gray-800"
+            className={buttonClasses("dark", "md")}
           >
-            {role === "admin" ? "Admin Console" : "Dashboard"}
+            <LayoutDashboard className="h-4 w-4" />
+            {role === "admin" ? "Admin console" : "My dashboard"}
           </Link>
         )}
       </div>
@@ -42,48 +42,11 @@ async function HeaderAccountActions() {
 
 export function SiteHeader() {
   return (
-    <header className="sticky top-0 z-30 border-b border-gray-200 bg-white/95 backdrop-blur-sm">
-      <div className="relative mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-        <Link
-          href="/"
-          className="text-lg font-semibold tracking-tight text-gray-900 transition-colors hover:text-[#B85D3B]"
-        >
-          Digital Heroes
-        </Link>
-
-        <nav
-          aria-label="Primary navigation"
-          className="hidden items-center gap-1 text-sm font-medium text-gray-600 md:flex"
-        >
-          <Link
-            href="/#divisions"
-            className="rounded-md px-3 py-1.5 transition-colors hover:bg-gray-100 hover:text-gray-900"
-          >
-            Divisions
-          </Link>
-          <Link
-            href="/configure"
-            className="rounded-md px-3 py-1.5 transition-colors hover:bg-gray-100 hover:text-gray-900"
-          >
-            Pricing Calculator
-          </Link>
-          <Link
-            href="/designer"
-            className="rounded-md px-3 py-1.5 transition-colors hover:bg-gray-100 hover:text-gray-900"
-          >
-            Designer
-          </Link>
-          <Link
-            href="/gallery"
-            className="rounded-md px-3 py-1.5 transition-colors hover:bg-gray-100 hover:text-gray-900"
-          >
-            Gallery
-          </Link>
-        </nav>
-
-        <Suspense
-          fallback={<div className="h-9 w-24 animate-pulse rounded-md bg-gray-100" />}
-        >
+    <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur-md">
+      <div className="relative mx-auto flex h-16 max-w-7xl items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
+        <BrandMark />
+        <HeaderNavLinks />
+        <Suspense fallback={<div className="h-9 w-28 animate-pulse rounded-lg bg-slate-100" />}>
           <HeaderAccountActions />
         </Suspense>
       </div>

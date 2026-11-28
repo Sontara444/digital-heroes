@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { AuthenticatedRole, Profile } from "@/types/domain";
@@ -37,15 +38,22 @@ export interface SessionContext {
 /**
  * Fetches the verified Supabase user and matching `public.profiles` record.
  * Returns null for Public Visitors (unauthenticated) or inactive accounts.
+ * Memoised per request so layouts and pages share a single lookup.
+ *
+ * Uses `getClaims()` (the @supabase/ssr recommendation for server code): the JWT
+ * signature is verified locally against the project's cached JWKS, so this no
+ * longer costs an Auth-server round-trip on every render. Projects still using the
+ * legacy HS256 secret fall back to a `getUser()` network check automatically.
+ * Role and account status are always re-read from `public.profiles`, so suspensions
+ * and role changes take effect on the next request.
  */
-export async function getCurrentSession(): Promise<SessionContext | null> {
+export const getCurrentSession = cache(async (): Promise<SessionContext | null> => {
   const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
+  const { data: claimsData, error: authError } = await supabase.auth.getClaims();
+  const claims = claimsData?.claims;
+  const userId = typeof claims?.sub === "string" ? claims.sub : null;
 
-  if (authError || !user) {
+  if (authError || !userId) {
     return null;
   }
 
@@ -54,19 +62,21 @@ export async function getCurrentSession(): Promise<SessionContext | null> {
     .select(
       "id, email, full_name, phone, role, organization_id, account_status, created_at, updated_at",
     )
-    .eq("id", user.id)
+    .eq("id", userId)
     .single<ProfileRow>();
 
   if (profileError || !profileRow) {
     return null;
   }
 
+  const claimEmail = typeof claims?.email === "string" && claims.email ? claims.email : null;
+
   return {
-    userId: user.id,
-    email: user.email ?? profileRow.email,
+    userId,
+    email: claimEmail ?? profileRow.email,
     profile: mapProfileRow(profileRow),
   };
-}
+});
 
 /**
  * Ensures the caller is signed in with an active profile, otherwise redirects to /login.

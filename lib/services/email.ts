@@ -6,6 +6,19 @@
  * Otherwise, emails are safely logged on the server so local development remains unblocked.
  */
 
+/**
+ * Escapes user-supplied text (names, design titles, revision notes, gateway
+ * messages) before interpolating it into email HTML templates.
+ */
+export function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
 export interface TransactionalEmailInput {
   to: string;
   subject: string;

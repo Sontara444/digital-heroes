@@ -1,3 +1,4 @@
+import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getAuthorizedApiSession } from "@/lib/auth/session";
@@ -51,6 +52,10 @@ export async function PATCH(request: Request) {
         .update(rulePatch)
         .eq("product_id", parsed.data.productId);
     }
+
+    // Storefront catalogue/pricing pages are cached under this tag; expire it so
+    // admin edits show up immediately instead of after the 60s revalidate window.
+    revalidateTag("catalogue", { expire: 0 });
 
     return NextResponse.json({ ok: true });
   } catch {

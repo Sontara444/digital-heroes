@@ -19,7 +19,7 @@ interface ProductConfiguratorProps {
 }
 
 const NUMBER_INPUT_CLASS =
-  "w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 outline-none transition focus:border-[#B85D3B] focus:ring-2 focus:ring-[#B85D3B]/15";
+  "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15";
 
 export function ProductConfigurator({
   bundles,
@@ -153,8 +153,11 @@ export function ProductConfigurator({
     <div className="grid gap-8 lg:grid-cols-12">
       <div className="space-y-6 lg:col-span-7">
         {/* Product */}
-        <section className="rounded-lg border border-gray-200 bg-white p-6">
-          <h2 className="text-sm font-semibold text-gray-900">1. Select Product</h2>
+        <section className="rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-6">
+          <h2 className="flex items-center gap-2.5 text-sm font-semibold text-slate-900">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white">1</span>
+            Choose a product
+          </h2>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             {bundles.map((item) => {
               const active = item.product.slug === bundle.product.slug;
@@ -163,16 +166,16 @@ export function ProductConfigurator({
                   key={item.product.id}
                   type="button"
                   onClick={() => handleProductChange(item.product.slug)}
-                  className={`rounded-md border p-3.5 text-left transition-all duration-150 ${
+                  className={`rounded-lg border p-3.5 text-left transition-colors ${
                     active
-                      ? "border-[#B85D3B] bg-orange-50/40 ring-1 ring-[#B85D3B]/30"
-                      : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50"
+                      ? "border-brand-500 bg-brand-50/40 ring-1 ring-brand-500/30"
+                      : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
                   }`}
                 >
-                  <p className="text-xs font-medium text-[#B85D3B]">
+                  <p className="text-xs font-medium text-brand-600">
                     {item.division?.name}
                   </p>
-                  <p className="mt-0.5 text-sm font-semibold text-gray-900">
+                  <p className="mt-0.5 text-sm font-semibold text-slate-900">
                     {item.product.name}
                   </p>
                 </button>
@@ -182,9 +185,10 @@ export function ProductConfigurator({
         </section>
 
         {/* Dimensions & Orientation */}
-        <section className="rounded-lg border border-gray-200 bg-white p-6">
-          <h2 className="text-sm font-semibold text-gray-900">
-            2. Size &amp; Orientation
+        <section className="rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-6">
+          <h2 className="flex items-center gap-2.5 text-sm font-semibold text-slate-900">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white">2</span>
+            Size &amp; orientation
           </h2>
           <div className="mt-4 flex flex-wrap gap-2">
             {schema.allowedOrientations.map((ori) => (
@@ -192,10 +196,10 @@ export function ProductConfigurator({
                 key={ori}
                 type="button"
                 onClick={() => handleOrientationChange(ori)}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium capitalize transition-all duration-150 ${
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
                   orientation === ori
-                    ? "border-gray-900 bg-gray-900 text-white shadow-xs"
-                    : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
+                    ? "border-slate-900 bg-slate-900 text-white shadow-xs"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                 }`}
               >
                 {orientation === ori && <Check className="h-3.5 w-3.5" />}
@@ -208,10 +212,10 @@ export function ProductConfigurator({
             <div>
               <label
                 htmlFor="cfg-width"
-                className="mb-1 flex items-center justify-between text-xs font-medium text-gray-700"
+                className="mb-1 flex items-center justify-between text-xs font-medium text-slate-700"
               >
                 <span>Width (mm)</span>
-                <span className="text-gray-500">
+                <span className="text-slate-500">
                   {schema.minWidthMm}–{schema.maxWidthMm} mm
                 </span>
               </label>
@@ -229,10 +233,10 @@ export function ProductConfigurator({
             <div>
               <label
                 htmlFor="cfg-height"
-                className="mb-1 flex items-center justify-between text-xs font-medium text-gray-700"
+                className="mb-1 flex items-center justify-between text-xs font-medium text-slate-700"
               >
                 <span>Height (mm)</span>
-                <span className="text-gray-500">
+                <span className="text-slate-500">
                   {schema.minHeightMm}–{schema.maxHeightMm} mm
                 </span>
               </label>
@@ -250,9 +254,10 @@ export function ProductConfigurator({
         </section>
 
         {/* Material & Quantity */}
-        <section className="rounded-lg border border-gray-200 bg-white p-6">
-          <h2 className="text-sm font-semibold text-gray-900">
-            3. Material &amp; Quantity
+        <section className="rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] p-6">
+          <h2 className="flex items-center gap-2.5 text-sm font-semibold text-slate-900">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white">3</span>
+            Material &amp; quantity
           </h2>
 
           <div className="mt-4 grid gap-2.5">
@@ -263,15 +268,15 @@ export function ProductConfigurator({
                   key={mat.id}
                   type="button"
                   onClick={() => setMaterialCode(mat.code)}
-                  className={`flex items-center justify-between rounded-md border p-3.5 text-left transition-all duration-150 ${
+                  className={`flex items-center justify-between rounded-lg border p-3.5 text-left transition-colors ${
                     selected
-                      ? "border-[#B85D3B] bg-orange-50/40 ring-1 ring-[#B85D3B]/30"
-                      : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50"
+                      ? "border-brand-500 bg-brand-50/40 ring-1 ring-brand-500/30"
+                      : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
                   }`}
                 >
                   <div>
-                    <p className="text-sm font-medium text-gray-900">{mat.name}</p>
-                    <p className="text-xs text-gray-500">
+                    <p className="text-sm font-medium text-slate-900">{mat.name}</p>
+                    <p className="text-xs text-slate-500">
                       {mat.finish} · {mat.thicknessLabel}
                     </p>
                   </div>
@@ -288,10 +293,10 @@ export function ProductConfigurator({
           <div className="mt-5">
             <label
               htmlFor="cfg-qty"
-              className="mb-1.5 flex flex-wrap items-center justify-between gap-1 text-xs font-medium text-gray-700"
+              className="mb-1.5 flex flex-wrap items-center justify-between gap-1 text-xs font-medium text-slate-700"
             >
               <span>Quantity (Units)</span>
-              <span className="text-gray-500">
+              <span className="text-slate-500">
                 Min {schema.minQuantity} · Discount from 100+
               </span>
             </label>
@@ -302,7 +307,7 @@ export function ProductConfigurator({
                 min={schema.minQuantity}
                 value={quantity}
                 onChange={(e) => setQuantity(Number(e.target.value))}
-                className="w-32 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 outline-none transition focus:border-[#B85D3B] focus:ring-2 focus:ring-[#B85D3B]/15"
+                className="w-32 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15"
               />
               {[25, 50, 100, 250, 500]
                 .filter((q) => q >= schema.minQuantity)
@@ -311,10 +316,10 @@ export function ProductConfigurator({
                     key={preset}
                     type="button"
                     onClick={() => setQuantity(preset)}
-                    className={`rounded-md border px-3 py-2 text-xs font-medium transition-all duration-150 ${
+                    className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
                       quantity === preset
-                        ? "border-gray-900 bg-gray-900 text-white shadow-xs"
-                        : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
+                        ? "border-slate-900 bg-slate-900 text-white shadow-xs"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                     }`}
                   >
                     {preset}
@@ -329,10 +334,10 @@ export function ProductConfigurator({
               return (
                 <div
                   key={tier.id}
-                  className={`rounded-md border p-2.5 text-center text-xs transition-colors ${
+                  className={`rounded-lg border p-2.5 text-center text-xs transition-colors ${
                     unlocked
                       ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      : "border-gray-200 bg-gray-50 text-gray-500"
+                      : "border-slate-200 bg-slate-50 text-slate-500"
                   }`}
                 >
                   <p className="font-semibold">{tier.minQuantity}+ units</p>
@@ -346,10 +351,10 @@ export function ProductConfigurator({
 
       {/* Price Summary */}
       <aside className="lg:col-span-5">
-        <div className="rounded-lg border border-gray-200 bg-gray-50 p-6 lg:sticky lg:top-24">
-          <div className="flex items-center justify-between border-b border-gray-200 pb-4">
-            <h2 className="text-base font-semibold text-gray-900">Price Summary</h2>
-            <span className="text-xs text-gray-500">
+        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-lg shadow-slate-200/50 lg:sticky lg:top-24">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+            <h2 className="text-base font-semibold text-slate-900">Price summary</h2>
+            <span className="text-xs text-slate-500">
               {schema.targetDpi} DPI · {schema.defaultBleedMm}mm bleed
             </span>
           </div>
@@ -357,58 +362,58 @@ export function ProductConfigurator({
           {!validation.valid && (
             <div
               role="alert"
-              className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+              className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
             >
               {validation.error}
             </div>
           )}
 
           <div className="mt-5">
-            <p className="text-xs text-gray-500">Total (VAT inclusive)</p>
+            <p className="text-xs text-slate-500">Total (VAT inclusive)</p>
             <div className="mt-1 flex flex-wrap items-baseline justify-between gap-2">
-              <p className="text-3xl font-semibold text-gray-900 tabular-nums">
+              <p className="text-3xl font-semibold text-slate-900 tabular-nums">
                 {formatCurrency(breakdown.totalIncVat)}
               </p>
-              <p className="text-xs font-medium text-[#B85D3B]">
+              <p className="text-xs font-medium text-brand-600">
                 {formatCurrency(breakdown.unitPriceIncVat)} / unit inc. VAT
               </p>
             </div>
           </div>
 
           {breakdown.discountPercent > 0 && (
-            <div className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+            <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
               Volume discount applied ({breakdown.discountPercent}% off) — saving{" "}
               {formatCurrency(breakdown.discountTotalExVat)} ex VAT.
             </div>
           )}
 
-          <dl className="mt-5 space-y-2 border-t border-gray-200 pt-4 text-sm">
-            <div className="flex justify-between text-gray-600">
+          <dl className="mt-5 space-y-2 border-t border-slate-200 pt-4 text-sm">
+            <div className="flex justify-between text-slate-600">
               <dt>Dimensions</dt>
-              <dd className="font-medium text-gray-900">
+              <dd className="font-medium text-slate-900">
                 {breakdown.widthMm} × {breakdown.heightMm} mm ({breakdown.areaSqCm} cm²)
               </dd>
             </div>
-            <div className="flex justify-between text-gray-600">
+            <div className="flex justify-between text-slate-600">
               <dt>Per unit (ex VAT)</dt>
-              <dd className="font-medium text-gray-900">
+              <dd className="font-medium text-slate-900">
                 {formatCurrency(breakdown.unitPriceExVatAfterDiscount)} ×{" "}
                 {breakdown.quantity}
               </dd>
             </div>
-            <div className="flex justify-between text-gray-600">
+            <div className="flex justify-between text-slate-600">
               <dt>Subtotal (ex VAT)</dt>
-              <dd className="font-medium text-gray-900">
+              <dd className="font-medium text-slate-900">
                 {formatCurrency(breakdown.subtotalExVat)}
               </dd>
             </div>
-            <div className="flex justify-between text-gray-600">
+            <div className="flex justify-between text-slate-600">
               <dt>VAT ({Math.round(breakdown.vatRate * 100)}%)</dt>
-              <dd className="font-medium text-gray-900">
+              <dd className="font-medium text-slate-900">
                 {formatCurrency(breakdown.vatAmount)}
               </dd>
             </div>
-            <div className="flex justify-between border-t border-gray-200 pt-2 text-base font-semibold text-gray-900">
+            <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-semibold text-slate-900">
               <dt>Total (inc. VAT)</dt>
               <dd className="tabular-nums">{formatCurrency(breakdown.totalIncVat)}</dd>
             </div>
@@ -418,7 +423,7 @@ export function ProductConfigurator({
             {validation.valid ? (
               <Link
                 href={designerHref}
-                className="flex w-full items-center justify-center gap-2 rounded-md bg-[#B85D3B] px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-all duration-150 hover:bg-[#9E4E30] active:scale-[0.99]"
+                className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-brand-600"
               >
                 Design Artwork or Upload Files
                 <ArrowRight className="h-4 w-4" />
@@ -427,7 +432,7 @@ export function ProductConfigurator({
               <button
                 type="button"
                 disabled
-                className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-md bg-gray-200 px-4 py-2.5 text-sm font-medium text-gray-500"
+                className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-lg bg-slate-200 px-4 py-2.5 text-sm font-medium text-slate-500"
               >
                 Fix dimensions or quantity to continue
               </button>
@@ -437,7 +442,7 @@ export function ProductConfigurator({
               type="button"
               onClick={handleSaveQuote}
               disabled={!validation.valid || savingQuote}
-              className="flex w-full items-center justify-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-medium text-gray-700 shadow-xs transition-all duration-150 hover:bg-gray-50 active:scale-[0.99] disabled:opacity-50"
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 shadow-xs transition-colors hover:bg-slate-50 disabled:opacity-50"
             >
               {savingQuote ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

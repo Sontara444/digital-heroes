@@ -95,7 +95,7 @@ from (
       '[
         {"id":"ph-event","key":"event_name","label":"Event Header","type":"text","xMm":16,"yMm":14,"widthMm":178,"heightMm":20,"defaultText":"ALPINE TRAIL 50K","fontFamily":"display","fontWeight":"bold","minFontSizePt":10,"maxFontSizePt":24,"shrinkToFit":true,"minTrackingEm":-0.03,"maxTrackingEm":0.06,"colorHex":"#18181B","align":"center"},
         {"id":"ph-bib","key":"bib_number","label":"Race Number (CSV)","type":"variable_text","xMm":24,"yMm":40,"widthMm":162,"heightMm":56,"defaultText":"0428","fontFamily":"display","fontWeight":"bold","minFontSizePt":28,"maxFontSizePt":120,"shrinkToFit":true,"minTrackingEm":-0.04,"maxTrackingEm":0.02,"colorHex":"#18181B","align":"center"},
-        {"id":"ph-runner","key":"runner_name","label":"Participant / Wave (CSV)","type":"variable_text","xMm":20,"yMm":102,"widthMm":170,"heightMm":24,"defaultText":"WAVE A · ALEX MORGAN","fontFamily":"mono","fontWeight":"bold","minFontSizePt":8,"maxFontSizePt":20,"shrinkToFit":true,"minTrackingEm":-0.04,"maxTrackingEm":0.04,"colorHex":"#C84B1F","align":"center"}
+        {"id":"ph-runner","key":"runner_name","label":"Participant / Wave (CSV)","type":"variable_text","xMm":20,"yMm":102,"widthMm":170,"heightMm":24,"defaultText":"WAVE A \u00b7 ALEX MORGAN","fontFamily":"mono","fontWeight":"bold","minFontSizePt":8,"maxFontSizePt":20,"shrinkToFit":true,"minTrackingEm":-0.04,"maxTrackingEm":0.04,"colorHex":"#C84B1F","align":"center"}
       ]'
     ),
     (
@@ -106,7 +106,7 @@ from (
       '[
         {"id":"ph-series","key":"series_name","label":"Series Header","type":"text","xMm":20,"yMm":28,"widthMm":145,"heightMm":20,"defaultText":"RIDGECREST ENDURO","fontFamily":"mono","fontWeight":"bold","minFontSizePt":9,"maxFontSizePt":18,"shrinkToFit":true,"minTrackingEm":-0.03,"maxTrackingEm":0.05,"colorHex":"#C84B1F","align":"center"},
         {"id":"ph-num","key":"rider_number","label":"Rider Number (CSV)","type":"variable_text","xMm":20,"yMm":56,"widthMm":145,"heightMm":74,"defaultText":"117","fontFamily":"display","fontWeight":"bold","minFontSizePt":32,"maxFontSizePt":120,"shrinkToFit":true,"minTrackingEm":-0.04,"maxTrackingEm":0.02,"colorHex":"#18181B","align":"center"},
-        {"id":"ph-rider","key":"rider_name","label":"Rider Name / Class (CSV)","type":"variable_text","xMm":20,"yMm":142,"widthMm":145,"heightMm":28,"defaultText":"ELITE MEN · M. KOWALSKI","fontFamily":"mono","fontWeight":"bold","minFontSizePt":8,"maxFontSizePt":18,"shrinkToFit":true,"minTrackingEm":-0.04,"maxTrackingEm":0.03,"colorHex":"#18181B","align":"center"}
+        {"id":"ph-rider","key":"rider_name","label":"Rider Name / Class (CSV)","type":"variable_text","xMm":20,"yMm":142,"widthMm":145,"heightMm":28,"defaultText":"ELITE MEN \u00b7 M. KOWALSKI","fontFamily":"mono","fontWeight":"bold","minFontSizePt":8,"maxFontSizePt":18,"shrinkToFit":true,"minTrackingEm":-0.04,"maxTrackingEm":0.03,"colorHex":"#18181B","align":"center"}
       ]'
     ),
     (
@@ -115,7 +115,7 @@ from (
       58, 22, 0, 600,
       '{"xMm": 3, "yMm": 3, "widthMm": 52, "heightMm": 16}',
       '[
-        {"id":"ph-stamp-main","key":"stamp_line_1","label":"Primary Stamp Line","type":"text","xMm":4,"yMm":4,"widthMm":50,"heightMm":8,"defaultText":"PASSED QC · VERIFIED","fontFamily":"display","fontWeight":"bold","minFontSizePt":6,"maxFontSizePt":14,"shrinkToFit":true,"minTrackingEm":-0.03,"maxTrackingEm":0.05,"colorHex":"#18181B","align":"center"},
+        {"id":"ph-stamp-main","key":"stamp_line_1","label":"Primary Stamp Line","type":"text","xMm":4,"yMm":4,"widthMm":50,"heightMm":8,"defaultText":"PASSED QC \u00b7 VERIFIED","fontFamily":"display","fontWeight":"bold","minFontSizePt":6,"maxFontSizePt":14,"shrinkToFit":true,"minTrackingEm":-0.03,"maxTrackingEm":0.05,"colorHex":"#18181B","align":"center"},
         {"id":"ph-stamp-sub","key":"stamp_line_2","label":"Secondary Line","type":"text","xMm":4,"yMm":12,"widthMm":50,"heightMm":6,"defaultText":"DIGITAL HEROES LAB","fontFamily":"mono","fontWeight":"normal","minFontSizePt":5,"maxFontSizePt":10,"shrinkToFit":true,"minTrackingEm":-0.03,"maxTrackingEm":0.04,"colorHex":"#18181B","align":"center"}
       ]'
     ),
@@ -136,8 +136,8 @@ from (
       200, 100, 2, 300,
       '{"xMm": 12, "yMm": 10, "widthMm": 176, "heightMm": 80}',
       '[
-        {"id":"ph-plate-title","key":"plate_heading","label":"Machine / Asset Title","type":"text","xMm":18,"yMm":22,"widthMm":164,"heightMm":24,"defaultText":"UNIT SERIAL · M4-208","fontFamily":"display","fontWeight":"bold","minFontSizePt":10,"maxFontSizePt":28,"shrinkToFit":true,"minTrackingEm":-0.03,"maxTrackingEm":0.05,"colorHex":"#18181B","align":"center"},
-        {"id":"ph-plate-sub","key":"plate_specs","label":"Specification Line","type":"text","xMm":18,"yMm":54,"widthMm":164,"heightMm":18,"defaultText":"24V DC · MAX LOAD 12A · ISO-9001","fontFamily":"mono","fontWeight":"normal","minFontSizePt":7,"maxFontSizePt":14,"shrinkToFit":true,"minTrackingEm":-0.03,"maxTrackingEm":0.04,"colorHex":"#C84B1F","align":"center"}
+        {"id":"ph-plate-title","key":"plate_heading","label":"Machine / Asset Title","type":"text","xMm":18,"yMm":22,"widthMm":164,"heightMm":24,"defaultText":"UNIT SERIAL \u00b7 M4-208","fontFamily":"display","fontWeight":"bold","minFontSizePt":10,"maxFontSizePt":28,"shrinkToFit":true,"minTrackingEm":-0.03,"maxTrackingEm":0.05,"colorHex":"#18181B","align":"center"},
+        {"id":"ph-plate-sub","key":"plate_specs","label":"Specification Line","type":"text","xMm":18,"yMm":54,"widthMm":164,"heightMm":18,"defaultText":"24V DC \u00b7 MAX LOAD 12A \u00b7 ISO-9001","fontFamily":"mono","fontWeight":"normal","minFontSizePt":7,"maxFontSizePt":14,"shrinkToFit":true,"minTrackingEm":-0.03,"maxTrackingEm":0.04,"colorHex":"#C84B1F","align":"center"}
       ]'
     )
 ) as v(product_slug, group_slug, name, slug, orientation, trim_w, trim_h, bleed_mm, dpi, bounds, placeholders)

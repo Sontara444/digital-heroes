@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { RATE_LIMITS, enforceRateLimit } from "@/lib/security/rate-limit";
+import { logUnexpectedAuthError, toSafeAuthError } from "@/lib/security/auth-errors";
 
 const loginSchema = z.object({
   email: z.string().trim().email("Please enter a valid email address."),
@@ -16,6 +18,9 @@ const loginSchema = z.object({
  * record exists for users created via Supabase dashboard, and resolves role destination.
  */
 export async function POST(request: Request) {
+  const limited = await enforceRateLimit(request, RATE_LIMITS.authLogin);
+  if (limited) return limited;
+
   try {
     const body = await request.json();
     const parsed = loginSchema.safeParse(body);
@@ -36,8 +41,12 @@ export async function POST(request: Request) {
     });
 
     if (error || !data.user) {
-      const msg = error?.message ?? "Invalid email or password.";
-      return NextResponse.json({ error: msg }, { status: 401 });
+      const safe = toSafeAuthError(
+        error,
+        { message: "Invalid email or password.", status: 401 },
+        "login",
+      );
+      return NextResponse.json({ error: safe.message }, { status: safe.status });
     }
 
     const admin = createSupabaseAdminClient();
@@ -94,14 +103,7 @@ export async function POST(request: Request) {
       destination,
     });
   } catch (err) {
-    return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Authentication failed. Please try again.",
-      },
-      { status: 500 },
-    );
+    const safe = logUnexpectedAuthError("login", err);
+    return NextResponse.json({ error: safe.message }, { status: safe.status });
   }
 }

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getCurrentSession } from "@/lib/auth/session";
+import { dimensionMm, materialCode, orderQuantity, productSlug } from "@/lib/validation/order-inputs";
+import { getAuthorizedApiSession } from "@/lib/auth/session";
+import { RATE_LIMITS, enforceRateLimit } from "@/lib/security/rate-limit";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
@@ -10,12 +12,12 @@ import {
 import { getAllConfigurationBundles } from "@/lib/services/pricing-catalogue";
 
 const quoteSchema = z.object({
-  productSlug: z.string().min(1),
-  materialCode: z.string().optional(),
+  productSlug,
+  materialCode,
   orientation: z.enum(["portrait", "landscape", "square"]),
-  widthMm: z.number().positive(),
-  heightMm: z.number().positive(),
-  quantity: z.number().int().positive(),
+  widthMm: dimensionMm,
+  heightMm: dimensionMm,
+  quantity: orderQuantity,
 });
 
 function generateQuoteNumber(): string {
@@ -30,7 +32,10 @@ function generateQuoteNumber(): string {
  * quotes entering the pipeline immediately (PRD §05, §11).
  */
 export async function POST(request: Request) {
-  const session = await getCurrentSession();
+  const limited = await enforceRateLimit(request, RATE_LIMITS.quotes);
+  if (limited) return limited;
+
+  const session = await getAuthorizedApiSession(["customer", "admin"]);
   if (!session) {
     return NextResponse.json(
       { error: "Please sign in to save your quote to your account." },
