@@ -1,13 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, BookmarkCheck, Check, Loader2 } from "lucide-react";
+import { ArrowRight, BookmarkCheck, Check, Loader2, Lock } from "lucide-react";
 import {
   calculateConfigurationPrice,
   formatCurrency,
   validateConfigurationDimensions,
 } from "@/lib/domain/pricing";
+import { buildLoginRedirectUrl } from "@/lib/auth/redirect-url";
 import type { ProductConfigurationBundle } from "@/lib/services/pricing-catalogue";
 import type { Orientation } from "@/types/domain";
 import { Badge } from "@/components/ui/Badge";
@@ -15,7 +16,14 @@ import { useToast } from "@/components/ui/ToastProvider";
 
 interface ProductConfiguratorProps {
   bundles: ProductConfigurationBundle[];
+  isAuthenticated?: boolean;
   initialProductSlug?: string;
+  initialWidthMm?: number;
+  initialHeightMm?: number;
+  initialOrientation?: Orientation;
+  initialMaterialCode?: string;
+  initialQuantity?: number;
+  initialIntent?: "save_quote";
 }
 
 const NUMBER_INPUT_CLASS =
@@ -23,7 +31,14 @@ const NUMBER_INPUT_CLASS =
 
 export function ProductConfigurator({
   bundles,
+  isAuthenticated = false,
   initialProductSlug,
+  initialWidthMm,
+  initialHeightMm,
+  initialOrientation,
+  initialMaterialCode,
+  initialQuantity,
+  initialIntent,
 }: ProductConfiguratorProps) {
   const toast = useToast();
   const initialBundle =
@@ -34,19 +49,39 @@ export function ProductConfigurator({
     bundles.find((b) => b.product.slug === selectedSlug) ?? bundles[0];
 
   const schema = bundle.product.parameterSchema;
+  const initialSchema = initialBundle.product.parameterSchema;
 
-  const [widthMm, setWidthMm] = useState<number>(schema.defaultWidthMm);
-  const [heightMm, setHeightMm] = useState<number>(schema.defaultHeightMm);
-  const [orientation, setOrientation] = useState<Orientation>(
-    schema.allowedOrientations[0] ?? "landscape",
+  const [widthMm, setWidthMm] = useState<number>(() =>
+    Math.min(
+      initialSchema.maxWidthMm,
+      Math.max(initialSchema.minWidthMm, initialWidthMm ?? initialSchema.defaultWidthMm),
+    ),
+  );
+  const [heightMm, setHeightMm] = useState<number>(() =>
+    Math.min(
+      initialSchema.maxHeightMm,
+      Math.max(initialSchema.minHeightMm, initialHeightMm ?? initialSchema.defaultHeightMm),
+    ),
+  );
+  const [orientation, setOrientation] = useState<Orientation>(() =>
+    initialOrientation && initialSchema.allowedOrientations.includes(initialOrientation)
+      ? initialOrientation
+      : initialSchema.allowedOrientations[0] ?? "landscape",
   );
   const [materialCode, setMaterialCode] = useState<string>(
-    bundle.materials[0]?.code ?? "std",
+    () =>
+      initialBundle.materials.find((m) => m.code === initialMaterialCode)?.code ??
+      initialBundle.materials[0]?.code ??
+      "std",
   );
-  const [quantity, setQuantity] = useState<number>(
-    Math.max(schema.minQuantity, 50),
+  const [quantity, setQuantity] = useState<number>(() =>
+    Math.max(
+      initialSchema.minQuantity,
+      initialQuantity ?? Math.max(initialSchema.minQuantity, 50),
+    ),
   );
   const [savingQuote, setSavingQuote] = useState(false);
+  const autoSaveTriggeredRef = useRef(false);
 
   function handleProductChange(newSlug: string) {
     const nextBundle = bundles.find((b) => b.product.slug === newSlug);
@@ -100,17 +135,40 @@ export function ProductConfigurator({
     });
   }, [schema, bundle, activeMaterial, widthMm, heightMm, quantity]);
 
+  const activeMaterialCode = activeMaterial?.code;
+
   const designerHref = `/designer?product=${encodeURIComponent(
     bundle.product.slug,
   )}&w=${breakdown.widthMm}&h=${breakdown.heightMm}&ori=${orientation}&mat=${encodeURIComponent(
-    activeMaterial?.code ?? "std",
+    activeMaterialCode ?? "std",
   )}&qty=${breakdown.quantity}`;
 
-  async function handleSaveQuote() {
-    if (!validation.valid) {
-      toast.warning("Invalid dimensions or quantity", validation.error);
-      return;
-    }
+  const buildConfigurePath = useCallback(
+    (intent?: "save_quote") => {
+      const params = new URLSearchParams({
+        product: bundle.product.slug,
+        w: String(breakdown.widthMm),
+        h: String(breakdown.heightMm),
+        ori: orientation,
+        mat: activeMaterialCode ?? "std",
+        qty: String(breakdown.quantity),
+      });
+      if (intent) {
+        params.set("intent", intent);
+      }
+      return `/configure?${params.toString()}`;
+    },
+    [
+      bundle.product.slug,
+      breakdown.widthMm,
+      breakdown.heightMm,
+      orientation,
+      activeMaterialCode,
+      breakdown.quantity,
+    ],
+  );
+
+  const submitSaveQuote = useCallback(async () => {
     setSavingQuote(true);
     try {
       const res = await fetch("/api/quotes", {
@@ -118,18 +176,24 @@ export function ProductConfigurator({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           productSlug: bundle.product.slug,
-          materialCode: activeMaterial?.code,
+          materialCode: activeMaterialCode,
           orientation,
           widthMm,
           heightMm,
           quantity,
         }),
       });
+      if (res.status === 401) {
+        window.location.assign(
+          buildLoginRedirectUrl(buildConfigurePath("save_quote")),
+        );
+        return;
+      }
       const data = (await res.json()) as { saved?: boolean; error?: string };
       if (!res.ok) {
-        toast.info(
-          "Sign in required to save quotes",
-          data.error ?? "Create an account or sign in to keep this configuration.",
+        toast.error(
+          "Could not save quote",
+          data.error ?? "Please try again shortly.",
         );
       } else if (data.saved) {
         toast.success(
@@ -147,6 +211,51 @@ export function ProductConfigurator({
     } finally {
       setSavingQuote(false);
     }
+  }, [
+    bundle.product.slug,
+    bundle.product.name,
+    activeMaterialCode,
+    orientation,
+    widthMm,
+    heightMm,
+    quantity,
+    breakdown.quantity,
+    buildConfigurePath,
+    toast,
+  ]);
+
+  useEffect(() => {
+    if (
+      autoSaveTriggeredRef.current ||
+      !isAuthenticated ||
+      initialIntent !== "save_quote" ||
+      !validation.valid
+    ) {
+      return;
+    }
+    autoSaveTriggeredRef.current = true;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("intent");
+    url.searchParams.delete("verified");
+    window.history.replaceState({}, "", url.pathname + url.search);
+    const timer = window.setTimeout(() => {
+      void submitSaveQuote();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isAuthenticated, initialIntent, validation.valid, submitSaveQuote]);
+
+  async function handleSaveQuote() {
+    if (!validation.valid) {
+      toast.warning("Invalid dimensions or quantity", validation.error);
+      return;
+    }
+    if (!isAuthenticated) {
+      window.location.assign(
+        buildLoginRedirectUrl(buildConfigurePath("save_quote")),
+      );
+      return;
+    }
+    await submitSaveQuote();
   }
 
   return (
@@ -451,6 +560,16 @@ export function ProductConfigurator({
               )}
               {savingQuote ? "Saving Quote..." : "Save Quote"}
             </button>
+
+            {!isAuthenticated && (
+              <p className="flex items-start gap-1.5 pt-1 text-[11px] leading-relaxed text-slate-500">
+                <Lock className="mt-0.5 h-3 w-3 shrink-0 text-slate-400" />
+                <span>
+                  Browsing and live pricing are open to everyone. Launching the designer or saving
+                  a quote requires a verified account.
+                </span>
+              </p>
+            )}
           </div>
         </div>
       </aside>

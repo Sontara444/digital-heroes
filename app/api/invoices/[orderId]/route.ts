@@ -1,17 +1,17 @@
 import { NextResponse } from "next/server";
-import { getCurrentSession } from "@/lib/auth/session";
+import { getAuthorizedApiSession } from "@/lib/auth/session";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { XeroInvoicePayload } from "@/lib/services/accounting";
 
 /**
  * Downloadable Customer Invoice / Receipt & Xero-Ready JSON (PRD §05, §10).
- * Strictly verifies caller owns the order or is an admin.
+ * Strictly verifies caller is active/verified and owns the order or is an admin.
  */
 export async function GET(
   request: Request,
   context: { params: Promise<{ orderId: string }> },
 ) {
-  const session = await getCurrentSession();
+  const session = await getAuthorizedApiSession(["customer", "admin"]);
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

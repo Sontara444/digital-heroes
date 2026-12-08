@@ -46,6 +46,14 @@ const KNOWN: Record<string, SafeAuthError> = {
     message: "Too many attempts. Please wait a moment and try again.",
     status: 429,
   },
+  otp_expired: {
+    message: "This verification link has expired or has already been used.",
+    status: 400,
+  },
+  flow_state_expired: {
+    message: "Your verification session expired. Please request a new verification email.",
+    status: 400,
+  },
 };
 
 export function toSafeAuthError(

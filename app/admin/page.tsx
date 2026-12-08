@@ -1,5 +1,13 @@
 import Link from "next/link";
-import { ArrowRight, ClipboardList, FileDown, FileSpreadsheet, PoundSterling, Users } from "lucide-react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  ClipboardList,
+  FileDown,
+  FileSpreadsheet,
+  PoundSterling,
+  Users,
+} from "lucide-react";
 import { requireAdminUser } from "@/lib/auth/session";
 import { getAdminJobs, getAdminUsers } from "@/lib/services/admin-console";
 import { formatCurrency } from "@/lib/domain/pricing";
@@ -10,8 +18,9 @@ import { buttonClasses } from "@/components/ui/Button";
 
 export const metadata = { title: "Overview" };
 
-export default async function AdminOverviewPage() {
-  await requireAdminUser();
+export default async function AdminOverviewPage(props: PageProps<"/admin">) {
+  const [, searchParams] = await Promise.all([requireAdminUser(), props.searchParams]);
+  const justVerified = searchParams.verified === "1";
   const [jobs, users] = await Promise.all([getAdminJobs(), getAdminUsers()]);
 
   const active = jobs.filter((j) => !j.isArchived);
@@ -56,6 +65,16 @@ export default async function AdminOverviewPage() {
           </>
         }
       />
+
+      {justVerified && (
+        <div
+          role="status"
+          className="mb-6 flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+          <p>Your email address is verified and your administrator session is active.</p>
+        </div>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard

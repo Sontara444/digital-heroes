@@ -4,10 +4,17 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Profile } from "@/types/domain";
 import { Card, CardHeader, INPUT_CLASS } from "@/components/ui/Panel";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/ToastProvider";
 
-export function AccountSettingsForm({ profile }: { profile: Profile }) {
+export function AccountSettingsForm({
+  profile,
+  emailVerified = true,
+}: {
+  profile: Profile;
+  emailVerified?: boolean;
+}) {
   const router = useRouter();
   const toast = useToast();
   const [fullName, setFullName] = useState(profile.fullName ?? "");
@@ -48,9 +55,14 @@ export function AccountSettingsForm({ profile }: { profile: Profile }) {
       <form onSubmit={save}>
         <div className="grid gap-5 p-5 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <label htmlFor="acct-email" className="mb-1.5 block text-sm font-medium text-slate-700">
-              Email address
-            </label>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label htmlFor="acct-email" className="block text-sm font-medium text-slate-700">
+                Email address
+              </label>
+              <Badge tone={emailVerified ? "success" : "warning"} dot>
+                {emailVerified ? "Verified" : "Unverified"}
+              </Badge>
+            </div>
             <input id="acct-email" disabled value={profile.email} className={INPUT_CLASS} />
             <p className="mt-1.5 text-xs text-slate-500">
               Your sign-in email can&apos;t be changed here. Contact support if you need to update it.

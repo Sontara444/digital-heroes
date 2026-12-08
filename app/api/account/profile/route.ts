@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getCurrentSession } from "@/lib/auth/session";
+import { getAuthorizedApiSession } from "@/lib/auth/session";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 const updateProfileSchema = z.object({
@@ -9,10 +9,10 @@ const updateProfileSchema = z.object({
 });
 
 /**
- * Allows signed-in customers to update only their own non-privileged profile fields.
+ * Allows signed-in verified customers to update only their own non-privileged profile fields.
  */
 export async function PATCH(request: Request) {
-  const session = await getCurrentSession();
+  const session = await getAuthorizedApiSession(["customer", "admin"]);
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

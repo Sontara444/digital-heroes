@@ -186,6 +186,7 @@ import { placeOrder, resolveStripeMode } from "../lib/services/checkout";
 const SAMPLE_SESSION: SessionContext = {
   userId: "user-1",
   email: "runner@example.com",
+  emailVerified: true,
   profile: {
     id: "user-1",
     email: "runner@example.com",

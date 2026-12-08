@@ -8,7 +8,7 @@ import { SignOutButton } from "@/components/auth/SignOutButton";
 export const metadata = { title: "Account" };
 
 export default async function AccountPage() {
-  const { profile } = await requireCustomerUser();
+  const { profile, emailVerified } = await requireCustomerUser();
 
   return (
     <>
@@ -16,7 +16,7 @@ export default async function AccountPage() {
 
       <div className="grid gap-6 xl:grid-cols-3">
         <div className="xl:col-span-2">
-          <AccountSettingsForm profile={profile} />
+          <AccountSettingsForm profile={profile} emailVerified={emailVerified} />
         </div>
 
         <div className="space-y-6">
@@ -28,6 +28,14 @@ export default async function AccountPage() {
                 <dd>
                   <Badge tone={profile.accountStatus === "active" ? "success" : "warning"} dot>
                     {profile.accountStatus[0].toUpperCase() + profile.accountStatus.slice(1)}
+                  </Badge>
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3 px-5 py-3">
+                <dt className="text-slate-500">Email verification</dt>
+                <dd>
+                  <Badge tone={emailVerified ? "success" : "warning"} dot>
+                    {emailVerified ? "Verified" : "Unverified"}
                   </Badge>
                 </dd>
               </div>

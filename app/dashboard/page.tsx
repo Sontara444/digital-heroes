@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
   ArrowRight,
+  CheckCircle2,
   Factory,
   FileCheck2,
   Images,
@@ -52,6 +53,7 @@ export default async function CustomerOverviewPage(props: PageProps<"/dashboard"
   const inProgress = orders.filter((o) => IN_PROGRESS.has(o.pipelineStage)).length;
   const totalSpent = orders.reduce((sum, o) => sum + o.totalIncVat, 0);
   const firstName = (profile.fullName ?? "").trim().split(/\s+/)[0];
+  const justVerified = searchParams.verified === "1";
   const actionItems = [...awaitingReview, ...needsEdits].slice(0, 4);
   const recentOrders = orders.slice(0, 5);
 
@@ -73,6 +75,19 @@ export default async function CustomerOverviewPage(props: PageProps<"/dashboard"
           </>
         }
       />
+
+      {justVerified && (
+        <div
+          role="status"
+          className="mb-6 flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+          <p>
+            Your email address is verified and your account is active. Welcome to Digital
+            Heroes!
+          </p>
+        </div>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard

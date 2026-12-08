@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { escapeHtml, sendTransactionalEmail } from "@/lib/services/email";
+import { buildEmailVerificationRedirectUrl } from "@/lib/auth/redirect-url";
 import { RATE_LIMITS, enforceRateLimit } from "@/lib/security/rate-limit";
 import { logUnexpectedAuthError, toSafeAuthError } from "@/lib/security/auth-errors";
 
@@ -17,13 +17,13 @@ const signupSchema = z.object({
     .string()
     .min(8, "Password must be at least 8 characters long.")
     .max(128),
+  next: z.string().optional().nullable(),
 });
 
 /**
- * Server-side Customer Signup Endpoint (POST /api/auth/signup).
- * Uses Supabase Admin createUser (`email_confirm: true`) so registration works
- * reliably without hitting Supabase's 2-email/hour built-in SMTP rate limit,
- * then establishes a real cookie-backed Supabase session immediately.
+ * Customer Signup Endpoint (POST /api/auth/signup).
+ * Registers the user via Supabase Auth (`signUp`) with an `emailRedirectTo`
+ * callback URL so Supabase sends a verification email before activating access.
  */
 export async function POST(request: Request) {
   const limited = await enforceRateLimit(request, RATE_LIMITS.authSignup);
@@ -40,67 +40,69 @@ export async function POST(request: Request) {
     }
 
     const email = parsed.data.email.toLowerCase();
-    const { fullName, password } = parsed.data;
-    const admin = createSupabaseAdminClient();
+    const { fullName, password, next } = parsed.data;
+    const emailRedirectTo = buildEmailVerificationRedirectUrl(request, next);
 
-    const { data: created, error: createErr } =
-      await admin.auth.admin.createUser({
-        email,
-        password,
-        email_confirm: true,
-        user_metadata: { full_name: fullName },
-      });
+    const supabase = await createSupabaseServerClient();
+    const { data, error: signUpErr } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { full_name: fullName },
+        emailRedirectTo,
+      },
+    });
 
-    if (createErr || !created.user) {
+    if (signUpErr || !data.user) {
       const safe = toSafeAuthError(
-        createErr,
+        signUpErr,
         { message: "Could not create your account. Please try again.", status: 400 },
         "signup:create",
       );
       return NextResponse.json({ error: safe.message }, { status: safe.status });
     }
 
-    // Ensure profile exists even if DB trigger was delayed or customized
+    // When Confirm Email is enabled, Supabase returns empty `identities` for an existing email.
+    if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      return NextResponse.json(
+        {
+          error: "An account with this email already exists. Please sign in instead.",
+        },
+        { status: 409 },
+      );
+    }
+
+    const isConfirmed = Boolean(data.user.email_confirmed_at);
+    const admin = createSupabaseAdminClient();
+
+    // Ensure profile exists and remains `pending` until email confirmation completes.
     await admin.from("profiles").upsert(
       {
-        id: created.user.id,
+        id: data.user.id,
         email,
         full_name: fullName,
         role: "customer",
-        account_status: "active",
+        account_status: isConfirmed ? "active" : "pending",
       },
-      { onConflict: "id", ignoreDuplicates: true },
+      { onConflict: "id" },
     );
 
-    // Establish HTTP cookie session immediately via @supabase/ssr server client
-    const supabase = await createSupabaseServerClient();
-    const { error: signInErr } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-
-    if (signInErr) {
-      const safe = toSafeAuthError(
-        signInErr,
-        {
-          message: "Your account was created, but we couldn't sign you in. Please sign in manually.",
-          status: 400,
-        },
-        "signup:signin",
-      );
-      return NextResponse.json({ error: safe.message }, { status: safe.status });
+    if (!isConfirmed || !data.session) {
+      return NextResponse.json({
+        ok: true,
+        requiresEmailVerification: true,
+        email,
+        userId: data.user.id,
+        message:
+          "Verification email sent. Please check your inbox and click the link to verify your account.",
+      });
     }
-
-    await sendTransactionalEmail({
-      to: email,
-      subject: "Welcome to Digital Heroes",
-      html: `<p>Hi ${escapeHtml(fullName)}, your Digital Heroes customer account is ready. Configure, design, and approve proofs anytime.</p>`,
-    });
 
     return NextResponse.json({
       ok: true,
+      requiresEmailVerification: false,
       destination: "/dashboard",
-      userId: created.user.id,
+      userId: data.user.id,
     });
   } catch (err) {
     const safe = logUnexpectedAuthError("signup", err);

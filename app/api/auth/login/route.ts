@@ -14,8 +14,8 @@ const loginSchema = z.object({
 
 /**
  * Server-side Sign-In Endpoint (POST /api/auth/login).
- * Establishes HTTP-only/session cookies via @supabase/ssr, guarantees a profile
- * record exists for users created via Supabase dashboard, and resolves role destination.
+ * Establishes HTTP-only/session cookies via @supabase/ssr, blocks unverified
+ * email addresses, activates newly verified pending profiles, and resolves role destination.
  */
 export async function POST(request: Request) {
   const limited = await enforceRateLimit(request, RATE_LIMITS.authLogin);
@@ -46,7 +46,28 @@ export async function POST(request: Request) {
         { message: "Invalid email or password.", status: 401 },
         "login",
       );
-      return NextResponse.json({ error: safe.message }, { status: safe.status });
+      const isUnconfirmed =
+        error?.code === "email_not_confirmed" ||
+        (error?.message ?? "").toLowerCase().includes("email not confirmed");
+
+      return NextResponse.json(
+        {
+          error: safe.message,
+          ...(isUnconfirmed ? { requiresEmailVerification: true } : {}),
+        },
+        { status: safe.status },
+      );
+    }
+
+    if (!data.user.email_confirmed_at) {
+      await supabase.auth.signOut();
+      return NextResponse.json(
+        {
+          error: "Please confirm your email address before signing in.",
+          requiresEmailVerification: true,
+        },
+        { status: 403 },
+      );
     }
 
     const admin = createSupabaseAdminClient();
@@ -85,6 +106,20 @@ export async function POST(request: Request) {
           account_status: "active" | "suspended" | "pending";
         }>();
       profile = inserted ?? null;
+    } else if (profile.account_status === "pending") {
+      // Promote verified accounts verified out-of-band (e.g. another browser/device) to active.
+      const { data: activated } = await admin
+        .from("profiles")
+        .update({ account_status: "active" })
+        .eq("id", data.user.id)
+        .eq("account_status", "pending")
+        .select("id, role, account_status")
+        .single<{
+          id: string;
+          role: "customer" | "admin";
+          account_status: "active" | "suspended" | "pending";
+        }>();
+      if (activated) profile = activated;
     }
 
     if (profile?.account_status === "suspended") {
@@ -101,6 +136,7 @@ export async function POST(request: Request) {
       ok: true,
       role: profile?.role ?? "customer",
       destination,
+      emailVerified: true,
     });
   } catch (err) {
     const safe = logUnexpectedAuthError("login", err);

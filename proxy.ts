@@ -1,8 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { buildLoginRedirectUrl } from "@/lib/auth/redirect-url";
 import { getPublicEnv, hasSupabaseConfig } from "@/lib/env";
 
-const PROTECTED_PREFIXES = ["/dashboard", "/admin"];
+const PROTECTED_PREFIXES = ["/dashboard", "/admin", "/designer", "/checkout"];
 
 function isProtectedPath(pathname: string) {
   return PROTECTED_PREFIXES.some(
@@ -18,13 +19,18 @@ function isProtectedPath(pathname: string) {
 function hasSupabaseAuthCookie(request: NextRequest) {
   return request.cookies
     .getAll()
-    .some(({ name }) => name.startsWith("sb-") && name.includes("-auth-token"));
+    .some(
+      ({ name }) =>
+        name.startsWith("sb-") &&
+        name.includes("-auth-token") &&
+        !name.endsWith("-code-verifier"),
+    );
 }
 
-function redirectToLogin(request: NextRequest) {
-  const loginUrl = new URL("/login", request.url);
-  loginUrl.searchParams.set("next", request.nextUrl.pathname);
-  return NextResponse.redirect(loginUrl);
+function redirectToLogin(request: NextRequest, verificationRequired = false) {
+  const targetPath = `${request.nextUrl.pathname}${request.nextUrl.search}`;
+  const loginPath = buildLoginRedirectUrl(targetPath, { verificationRequired });
+  return NextResponse.redirect(new URL(loginPath, request.url));
 }
 
 /**
@@ -80,10 +86,13 @@ export async function proxy(request: NextRequest) {
   // Do not run code between createServerClient and getClaims(): this call is what
   // refreshes an expired access token and writes the rotated cookies via setAll.
   const { data } = await supabase.auth.getClaims();
-  const userId = data?.claims?.sub;
+  const claims = data?.claims;
+  const userId = claims?.sub;
+  const emailVerifiedFlag = (claims?.user_metadata as Record<string, unknown> | undefined)
+    ?.email_verified;
 
-  if (requiresAuth && !userId) {
-    const redirect = redirectToLogin(request);
+  if (requiresAuth && (!userId || emailVerifiedFlag === false)) {
+    const redirect = redirectToLogin(request, Boolean(userId && emailVerifiedFlag === false));
     // Preserve any cookie changes (e.g. a cleared, invalid session).
     supabaseResponse.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie));
     return redirect;

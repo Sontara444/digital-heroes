@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Papa from "papaparse";
 import {
@@ -24,6 +24,7 @@ import {
 import { clampElementToPrintArea, fitTextToBox } from "@/lib/domain/fitting";
 import { renderDesignToSvg } from "@/lib/domain/svg-renderer";
 import { calculateConfigurationPrice, formatCurrency } from "@/lib/domain/pricing";
+import { buildLoginRedirectUrl } from "@/lib/auth/redirect-url";
 import type { ProductConfigurationBundle } from "@/lib/services/pricing-catalogue";
 import type {
   CanvasElement,
@@ -63,14 +64,20 @@ interface WebToPrintDesignerProps {
   initialOrientation?: Orientation;
   initialMaterialCode?: string;
   initialQuantity?: number;
+  initialTemplateId?: string;
   initialSavedDesign?: InitialSavedDesignData;
 }
+
+const DESIGNER_DRAFT_STORAGE_KEY = "dh_designer_draft_v1";
 
 function buildInitialElements(
   bundle: ProductConfigurationBundle,
   bounds: PrintAreaBounds,
+  templateId?: string,
 ): CanvasElement[] {
-  const template = bundle.templates[0];
+  const template =
+    (templateId ? bundle.templates.find((t) => t.id === templateId) : undefined) ??
+    bundle.templates[0];
   if (!template) return [];
 
   const scaleX = bounds.widthMm / Math.max(1, template.printAreaBounds.widthMm);
@@ -110,6 +117,7 @@ export function WebToPrintDesigner({
   initialOrientation,
   initialMaterialCode,
   initialQuantity,
+  initialTemplateId,
   initialSavedDesign,
 }: WebToPrintDesignerProps) {
   const initialBundle =
@@ -197,12 +205,16 @@ export function WebToPrintDesigner({
       10,
       Math.max(3, Math.round(Math.min(widthMm, heightMm) * 0.08)),
     );
-    return buildInitialElements(initialBundle, {
-      xMm: initMargin,
-      yMm: initMargin,
-      widthMm: Math.max(10, widthMm - initMargin * 2),
-      heightMm: Math.max(10, heightMm - initMargin * 2),
-    });
+    return buildInitialElements(
+      initialBundle,
+      {
+        xMm: initMargin,
+        yMm: initMargin,
+        widthMm: Math.max(10, widthMm - initMargin * 2),
+        heightMm: Math.max(10, heightMm - initMargin * 2),
+      },
+      initialTemplateId,
+    );
   });
   const [selectedElId, setSelectedElId] = useState<string | null>(
     elements[0]?.id ?? null,
@@ -253,6 +265,92 @@ export function WebToPrintDesigner({
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const canvasSvgRef = useRef<SVGSVGElement | null>(null);
+
+  const redirectToAuthWithDraft = useCallback(() => {
+    try {
+      const compactElements = elements.map((el) =>
+        el.kind === "logo" && el.logoDataUrl && el.logoDataUrl.length > 200_000
+          ? { ...el, logoDataUrl: undefined }
+          : el,
+      );
+      window.sessionStorage.setItem(
+        DESIGNER_DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          productSlug: bundle.product.slug,
+          designTitle,
+          mode,
+          backgroundColorHex,
+          widthMm,
+          heightMm,
+          orientation,
+          materialCode,
+          quantity,
+          elements: compactElements,
+          columnMapping,
+        }),
+      );
+    } catch {
+      // Ignore storage quota / privacy errors; URL params still preserve product & specs.
+    }
+    const targetPath = `${window.location.pathname}${window.location.search}`;
+    window.location.assign(buildLoginRedirectUrl(targetPath));
+  }, [
+    bundle.product.slug,
+    designTitle,
+    mode,
+    backgroundColorHex,
+    widthMm,
+    heightMm,
+    orientation,
+    materialCode,
+    quantity,
+    elements,
+    columnMapping,
+  ]);
+
+  useEffect(() => {
+    if (initialSavedDesign) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const raw = window.sessionStorage.getItem(DESIGNER_DRAFT_STORAGE_KEY);
+        if (!raw) return;
+        const draft = JSON.parse(raw) as {
+          productSlug?: string;
+          designTitle?: string;
+          mode?: "designer" | "upload";
+          backgroundColorHex?: string;
+          widthMm?: number;
+          heightMm?: number;
+          orientation?: Orientation;
+          materialCode?: string;
+          quantity?: number;
+          elements?: CanvasElement[];
+          columnMapping?: Record<string, string>;
+        };
+        if (draft.productSlug !== initialBundle.product.slug) return;
+        window.sessionStorage.removeItem(DESIGNER_DRAFT_STORAGE_KEY);
+        if (draft.designTitle) setDesignTitle(draft.designTitle);
+        if (draft.mode) setMode(draft.mode);
+        if (draft.backgroundColorHex) setBackgroundColorHex(draft.backgroundColorHex);
+        if (typeof draft.widthMm === "number") setWidthMm(draft.widthMm);
+        if (typeof draft.heightMm === "number") setHeightMm(draft.heightMm);
+        if (draft.orientation) setOrientation(draft.orientation);
+        if (draft.materialCode) setMaterialCode(draft.materialCode);
+        if (typeof draft.quantity === "number") setQuantity(draft.quantity);
+        if (Array.isArray(draft.elements) && draft.elements.length > 0) {
+          setElements(draft.elements);
+          setSelectedElId(draft.elements[0]?.id ?? null);
+        }
+        if (draft.columnMapping) setColumnMapping(draft.columnMapping);
+        toast.info("Draft restored", "Recovered your unsaved designer edits.");
+      } catch {
+        // Ignore corrupt draft payloads.
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+    // Restore only once on initial mount when no saved design ID is loaded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const dragStateRef = useRef<{
     id: string;
     startClientX: number;
@@ -343,24 +441,16 @@ export function WebToPrintDesigner({
       form.append("file", file);
       form.append("kind", "logo");
       const res = await fetch("/api/assets/upload", { method: "POST", body: form });
+      if (res.status === 401) {
+        redirectToAuthWithDraft();
+        return;
+      }
       const data = (await res.json()) as {
         dataUrl?: string;
         storagePath?: string;
         error?: string;
       };
       if (!res.ok || !data.dataUrl) {
-        if (res.status === 401) {
-          // Allow unauthenticated visitor preview via local FileReader
-          const reader = new FileReader();
-          reader.onload = () => {
-            if (typeof reader.result === "string") {
-              placeLogoElement(reader.result);
-              toast.success("Logo added to canvas", file.name);
-            }
-          };
-          reader.readAsDataURL(file);
-          return;
-        }
         toast.error("Logo upload failed", data.error ?? "Please try a PNG, SVG, or JPG file.");
         return;
       }
@@ -410,6 +500,10 @@ export function WebToPrintDesigner({
       form.append("file", file);
       form.append("kind", "finished_artwork");
       const res = await fetch("/api/assets/upload", { method: "POST", body: form });
+      if (res.status === 401) {
+        redirectToAuthWithDraft();
+        return;
+      }
       const data = (await res.json()) as {
         fileName?: string;
         fileFormat?: "pdf" | "svg" | "ai" | "png";
@@ -461,6 +555,10 @@ export function WebToPrintDesigner({
       form.append("file", file);
       form.append("kind", "csv_data");
       const res = await fetch("/api/assets/upload", { method: "POST", body: form });
+      if (res.status === 401) {
+        redirectToAuthWithDraft();
+        return;
+      }
       const data = (await res.json()) as {
         storagePath?: string;
         rowCount?: number;
@@ -648,6 +746,10 @@ export function WebToPrintDesigner({
         design?: { id: string };
         error?: string;
       };
+      if (saveRes.status === 401) {
+        redirectToAuthWithDraft();
+        return;
+      }
       if (!saveRes.ok || !saveData.design) {
         toast.error(
           "Could not save design",
@@ -663,6 +765,10 @@ export function WebToPrintDesigner({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ savedDesignId: saveData.design.id }),
       });
+      if (proofRes.status === 401) {
+        redirectToAuthWithDraft();
+        return;
+      }
       const proofData = (await proofRes.json()) as {
         proof?: {
           id: string;
@@ -715,6 +821,10 @@ export function WebToPrintDesigner({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ savedDesignId }),
       });
+      if (proofRes.status === 401) {
+        redirectToAuthWithDraft();
+        return;
+      }
       const proofData = (await proofRes.json()) as {
         proof?: {
           id: string;
@@ -771,6 +881,10 @@ export function WebToPrintDesigner({
               : "Customer approved final digital proof.",
         }),
       });
+      if (res.status === 401) {
+        redirectToAuthWithDraft();
+        return;
+      }
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
         toast.error("Proof action failed", data.error ?? "Action failed.");

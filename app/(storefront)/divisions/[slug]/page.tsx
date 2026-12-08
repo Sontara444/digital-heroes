@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { getDivisionBySlug, listActiveDivisions } from "@/lib/services/catalogue";
+import { getStorefrontConfigurationBundles } from "@/lib/services/pricing-catalogue";
 import { Badge } from "@/components/ui/Badge";
 import { LinkButton } from "@/components/ui/Button";
 import { DivisionDetailSkeleton } from "@/components/ui/Skeleton";
@@ -18,7 +19,11 @@ async function DivisionDetailContent({
   paramsPromise: Promise<{ slug: string }>;
 }) {
   const { slug } = await paramsPromise;
-  const { division, products, galleryItems } = await getDivisionBySlug(slug);
+  const [{ division, products, galleryItems }, allBundles] = await Promise.all([
+    getDivisionBySlug(slug),
+    getStorefrontConfigurationBundles(),
+  ]);
+  const bundleByProductId = new Map(allBundles.map((b) => [b.product.id, b]));
 
   if (!division) {
     notFound();
@@ -77,6 +82,9 @@ async function DivisionDetailContent({
         <div className="mt-8 grid gap-6 md:grid-cols-2">
           {products.map((product) => {
             const schema = product.parameterSchema;
+            const bundle = bundleByProductId.get(product.id);
+            const templates = bundle?.templates ?? [];
+            const materials = bundle?.materials ?? [];
             const specs = [
               { label: "Width", value: `${schema.minWidthMm}–${schema.maxWidthMm} mm` },
               { label: "Height", value: `${schema.minHeightMm}–${schema.maxHeightMm} mm` },
@@ -106,7 +114,54 @@ async function DivisionDetailContent({
                   ))}
                 </dl>
 
-                <div className="mt-6 flex flex-wrap gap-3">
+                {materials.length > 0 && (
+                  <div className="mt-5">
+                    <p className="text-xs font-medium text-slate-500">Available substrates</p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {materials.map((mat) => (
+                        <span
+                          key={mat.code}
+                          className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700"
+                        >
+                          {mat.name} · {mat.finish}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {templates.length > 0 && (
+                  <div className="mt-5">
+                    <p className="text-xs font-medium text-slate-500">Print-ready templates</p>
+                    <div className="mt-2 space-y-2">
+                      {templates.map((tpl) => (
+                        <Link
+                          key={tpl.id}
+                          href={`/designer?product=${encodeURIComponent(
+                            product.slug,
+                          )}&w=${tpl.trimWidthMm}&h=${tpl.trimHeightMm}&ori=${tpl.orientation}&tpl=${encodeURIComponent(
+                            tpl.id,
+                          )}`}
+                          className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 text-xs transition-colors hover:border-brand-300 hover:bg-brand-50/40"
+                        >
+                          <div>
+                            <p className="font-medium text-slate-900">{tpl.name}</p>
+                            <p className="mt-0.5 text-slate-500">
+                              {tpl.trimWidthMm} × {tpl.trimHeightMm} mm · {tpl.orientation} ·{" "}
+                              {tpl.placeholders.length} editable zone
+                              {tpl.placeholders.length === 1 ? "" : "s"}
+                            </p>
+                          </div>
+                          <span className="shrink-0 font-semibold text-brand-600">
+                            Customize →
+                          </span>
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-6 flex flex-wrap gap-3 pt-1">
                   <LinkButton href={`/configure?product=${product.slug}`} variant="primary" size="md">
                     Configure &amp; price
                     <ArrowRight className="h-4 w-4" />

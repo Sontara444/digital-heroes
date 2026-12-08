@@ -1,6 +1,10 @@
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  buildLoginRedirectUrl,
+  extractNextRedirectPath,
+} from "@/lib/auth/redirect-url";
 import type { AuthenticatedRole, Profile } from "@/types/domain";
 
 interface ProfileRow {
@@ -32,20 +36,14 @@ function mapProfileRow(row: ProfileRow): Profile {
 export interface SessionContext {
   userId: string;
   email: string;
+  emailVerified: boolean;
   profile: Profile;
 }
 
 /**
  * Fetches the verified Supabase user and matching `public.profiles` record.
- * Returns null for Public Visitors (unauthenticated) or inactive accounts.
+ * Returns null for Public Visitors (unauthenticated) or missing profiles.
  * Memoised per request so layouts and pages share a single lookup.
- *
- * Uses `getClaims()` (the @supabase/ssr recommendation for server code): the JWT
- * signature is verified locally against the project's cached JWKS, so this no
- * longer costs an Auth-server round-trip on every render. Projects still using the
- * legacy HS256 secret fall back to a `getUser()` network check automatically.
- * Role and account status are always re-read from `public.profiles`, so suspensions
- * and role changes take effect on the next request.
  */
 export const getCurrentSession = cache(async (): Promise<SessionContext | null> => {
   const supabase = await createSupabaseServerClient();
@@ -55,6 +53,16 @@ export const getCurrentSession = cache(async (): Promise<SessionContext | null> 
 
   if (authError || !userId) {
     return null;
+  }
+
+  let emailVerified: boolean;
+  const rawEmailVerified = (claims?.user_metadata as Record<string, unknown> | undefined)
+    ?.email_verified;
+  if (typeof rawEmailVerified === "boolean") {
+    emailVerified = rawEmailVerified;
+  } else {
+    const { data: userRes } = await supabase.auth.getUser();
+    emailVerified = Boolean(userRes.user?.email_confirmed_at);
   }
 
   const { data: profileRow, error: profileError } = await supabase
@@ -74,18 +82,27 @@ export const getCurrentSession = cache(async (): Promise<SessionContext | null> 
   return {
     userId,
     email: claimEmail ?? profileRow.email,
+    emailVerified,
     profile: mapProfileRow(profileRow),
   };
 });
 
 /**
- * Ensures the caller is signed in with an active profile, otherwise redirects to /login.
+ * Ensures the caller is signed in with a verified email and active profile,
+ * otherwise redirects to /login.
  */
 export async function requireAuthenticatedUser(
   loginRedirectPath = "/login",
 ): Promise<SessionContext> {
   const session = await getCurrentSession();
-  if (!session || session.profile.accountStatus !== "active") {
+  if (!session) {
+    redirect(loginRedirectPath);
+  }
+  if (!session.emailVerified || session.profile.accountStatus === "pending") {
+    const preservedNext = extractNextRedirectPath(loginRedirectPath);
+    redirect(buildLoginRedirectUrl(preservedNext, { verificationRequired: true }));
+  }
+  if (session.profile.accountStatus !== "active") {
     redirect(loginRedirectPath);
   }
   return session;
@@ -117,12 +134,13 @@ export async function requireAdminUser(): Promise<SessionContext> {
 
 /**
  * Role guard for Server API Route Handlers (returns null instead of HTML redirect).
+ * Blocks unauthenticated, email-unverified, or inactive accounts.
  */
 export async function getAuthorizedApiSession(
   allowedRoles: AuthenticatedRole[],
 ): Promise<SessionContext | null> {
   const session = await getCurrentSession();
-  if (!session || session.profile.accountStatus !== "active") {
+  if (!session || !session.emailVerified || session.profile.accountStatus !== "active") {
     return null;
   }
   if (!allowedRoles.includes(session.profile.role)) {

@@ -1,5 +1,6 @@
 import { Suspense } from "react";
-import { getCurrentSession } from "@/lib/auth/session";
+import { requireAuthenticatedUser } from "@/lib/auth/session";
+import { buildLoginRedirectUrl } from "@/lib/auth/redirect-url";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getStorefrontConfigurationBundles } from "@/lib/services/pricing-catalogue";
 import {
@@ -9,6 +10,29 @@ import {
 import { DesignerSkeleton } from "@/components/ui/Skeleton";
 import { StorefrontPageHeader } from "@/components/layout/StorefrontPageHeader";
 import type { DesignDocumentState, Orientation } from "@/types/domain";
+
+function buildDesignerPath(params: {
+  product?: string;
+  w?: string;
+  h?: string;
+  ori?: string;
+  mat?: string;
+  qty?: string;
+  designId?: string;
+  tpl?: string;
+}): string {
+  const query = new URLSearchParams();
+  if (params.product) query.set("product", params.product);
+  if (params.w) query.set("w", params.w);
+  if (params.h) query.set("h", params.h);
+  if (params.ori) query.set("ori", params.ori);
+  if (params.mat) query.set("mat", params.mat);
+  if (params.qty) query.set("qty", params.qty);
+  if (params.designId) query.set("designId", params.designId);
+  if (params.tpl) query.set("tpl", params.tpl);
+  const qs = query.toString();
+  return qs ? `/designer?${qs}` : "/designer";
+}
 
 async function DesignerContent({
   searchParamsPromise,
@@ -21,16 +45,18 @@ async function DesignerContent({
     mat?: string;
     qty?: string;
     designId?: string;
+    tpl?: string;
   }>;
 }) {
-  const [params, bundles, session] = await Promise.all([
-    searchParamsPromise,
+  const params = await searchParamsPromise;
+  const currentPath = buildDesignerPath(params);
+  const [session, bundles] = await Promise.all([
+    requireAuthenticatedUser(buildLoginRedirectUrl(currentPath)),
     getStorefrontConfigurationBundles(),
-    getCurrentSession(),
   ]);
 
   let initialSavedDesign: InitialSavedDesignData | undefined;
-  if (params.designId && session) {
+  if (params.designId) {
     const supabase = await createSupabaseServerClient();
     const [{ data: saved }, { data: proofs }] = await Promise.all([
       supabase
@@ -103,6 +129,7 @@ async function DesignerContent({
         initialSavedDesign?.quantity ??
         (Number.isFinite(parsedQty) ? parsedQty : undefined)
       }
+      initialTemplateId={params.tpl}
       initialSavedDesign={initialSavedDesign}
     />
   );
@@ -117,6 +144,7 @@ export default function DesignerPage(props: {
     mat?: string;
     qty?: string;
     designId?: string;
+    tpl?: string;
   }>;
 }) {
   return (

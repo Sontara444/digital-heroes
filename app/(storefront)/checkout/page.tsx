@@ -2,11 +2,33 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { StorefrontPageHeader } from "@/components/layout/StorefrontPageHeader";
 import { requireAuthenticatedUser } from "@/lib/auth/session";
+import { buildLoginRedirectUrl } from "@/lib/auth/redirect-url";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getAllConfigurationBundles } from "@/lib/services/pricing-catalogue";
 import { calculateConfigurationPrice } from "@/lib/domain/pricing";
 import { CheckoutView } from "@/components/checkout/CheckoutView";
 import { CheckoutSkeleton } from "@/components/ui/Skeleton";
+
+function buildCheckoutPath(params: {
+  designId?: string;
+  proofId?: string;
+  qty?: string;
+  mat?: string;
+  w?: string;
+  h?: string;
+  cancelled?: string;
+}): string {
+  const query = new URLSearchParams();
+  if (params.designId) query.set("designId", params.designId);
+  if (params.proofId) query.set("proofId", params.proofId);
+  if (params.qty) query.set("qty", params.qty);
+  if (params.mat) query.set("mat", params.mat);
+  if (params.w) query.set("w", params.w);
+  if (params.h) query.set("h", params.h);
+  if (params.cancelled) query.set("cancelled", params.cancelled);
+  const qs = query.toString();
+  return qs ? `/checkout?${qs}` : "/checkout";
+}
 
 async function CheckoutContent({
   searchParamsPromise,
@@ -21,9 +43,10 @@ async function CheckoutContent({
     cancelled?: string;
   }>;
 }) {
-  const [session, params, bundles] = await Promise.all([
-    requireAuthenticatedUser("/login?next=/checkout"),
-    searchParamsPromise,
+  const params = await searchParamsPromise;
+  const currentPath = buildCheckoutPath(params);
+  const [session, bundles] = await Promise.all([
+    requireAuthenticatedUser(buildLoginRedirectUrl(currentPath)),
     getAllConfigurationBundles(),
   ]);
 

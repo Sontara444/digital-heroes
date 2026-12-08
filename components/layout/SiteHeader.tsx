@@ -9,8 +9,13 @@ import { buttonClasses } from "@/components/ui/Button";
 
 async function HeaderAccountActions() {
   const session = await getCurrentSession();
-  const role = session?.profile.role ?? "visitor";
-  const userLabel = session?.profile.fullName ?? session?.email ?? null;
+  const isActiveVerified = Boolean(
+    session && session.emailVerified && session.profile.accountStatus === "active",
+  );
+  const role = isActiveVerified ? session!.profile.role : "visitor";
+  const userLabel = isActiveVerified
+    ? session!.profile.fullName ?? session!.email
+    : null;
 
   return (
     <>

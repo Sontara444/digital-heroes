@@ -194,6 +194,7 @@ const MINUTE = 60_000;
 export const RATE_LIMITS = {
   authLogin: { bucket: "auth:login", limit: 10, windowMs: 5 * MINUTE },
   authSignup: { bucket: "auth:signup", limit: 5, windowMs: 60 * MINUTE },
+  authResend: { bucket: "auth:resend", limit: 5, windowMs: 15 * MINUTE },
   checkout: { bucket: "checkout", limit: 10, windowMs: MINUTE },
   reorder: { bucket: "orders:reorder", limit: 10, windowMs: MINUTE },
   quotes: { bucket: "quotes", limit: 20, windowMs: MINUTE },

@@ -4,7 +4,20 @@ import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { z } from "zod";
-import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Loader2,
+  MailCheck,
+  RefreshCw,
+} from "lucide-react";
+import {
+  buildAuthHrefWithIntent,
+  getSafeRedirectPath,
+} from "@/lib/auth/redirect-url";
+import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/components/ui/ToastProvider";
 
 const loginSchema = z.object({
@@ -25,17 +38,102 @@ interface AuthFormProps {
   mode: "login" | "signup";
 }
 
-function getSafeNextPath(rawNext: string | null): string | null {
-  if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//")) {
-    return null;
-  }
-  return rawNext;
-}
-
 const INPUT_CLASS =
   "w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-xs outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15";
 
 const LABEL_CLASS = "mb-1.5 block text-sm font-medium text-slate-700";
+
+function getIntentDescription(safeNext: string): string | null {
+  if (!safeNext) return null;
+  if (safeNext.startsWith("/designer")) {
+    return "Your selected product specifications will load automatically in the designer once you sign in.";
+  }
+  if (safeNext.startsWith("/checkout")) {
+    return "You will return directly to checkout with your selected design and approved proof.";
+  }
+  if (safeNext.startsWith("/configure")) {
+    return "Your configured dimensions, material and quantity are preserved so we can save your quote.";
+  }
+  return null;
+}
+
+function getCallbackNotice(
+  searchParams: URLSearchParams,
+  safeNext: string,
+): {
+  tone: "success" | "warning" | "error";
+  message: string;
+  allowResend: boolean;
+} | null {
+  if (searchParams.get("verified") === "1") {
+    return {
+      tone: "success",
+      message: safeNext
+        ? "Your email address is verified. Sign in below to continue where you left off."
+        : "Your email address is verified. Sign in below to access your account.",
+      allowResend: false,
+    };
+  }
+
+  const verification = searchParams.get("verification");
+  if (verification === "expired") {
+    return {
+      tone: "warning",
+      message:
+        "This verification link has expired or has already been used. Request a new verification email below.",
+      allowResend: true,
+    };
+  }
+  if (verification === "pkce_mismatch") {
+    return {
+      tone: "warning",
+      message:
+        "Please open your verification link in the same browser you used to sign up, or request a new verification link below.",
+      allowResend: true,
+    };
+  }
+  if (verification === "required") {
+    return {
+      tone: "warning",
+      message:
+        "Please verify your email address before accessing your dashboard or checkout.",
+      allowResend: true,
+    };
+  }
+  if (verification === "invalid") {
+    return {
+      tone: "error",
+      message:
+        "This verification link is invalid or incomplete. Request a new verification email or sign in.",
+      allowResend: true,
+    };
+  }
+
+  const callbackError = searchParams.get("error");
+  if (callbackError === "missing_auth_code") {
+    return {
+      tone: "error",
+      message: "Verification link was incomplete. Please sign in or request a new link.",
+      allowResend: true,
+    };
+  }
+  if (callbackError === "auth_callback_failed") {
+    return {
+      tone: "error",
+      message: "Could not verify your session link. Please try again or request a new link.",
+      allowResend: true,
+    };
+  }
+  if (callbackError === "account_suspended") {
+    return {
+      tone: "error",
+      message: "This account has been suspended. Contact support.",
+      allowResend: false,
+    };
+  }
+
+  return null;
+}
 
 export function AuthForm({ mode }: AuthFormProps) {
   const searchParams = useSearchParams();
@@ -47,19 +145,58 @@ export function AuthForm({ mode }: AuthFormProps) {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [needsVerificationPrompt, setNeedsVerificationPrompt] = useState(false);
+  const [pendingVerificationEmail, setPendingVerificationEmail] = useState<string | null>(
+    null,
+  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const callbackError = searchParams.get("error");
-  const initialBannerError =
-    callbackError === "missing_auth_code"
-      ? "Verification link was incomplete. Please sign in again."
-      : callbackError === "auth_callback_failed"
-        ? "Could not verify your session link. Please try signing in again."
-        : null;
+  const safeNextParam = getSafeRedirectPath(searchParams.get("next"), "");
+  const callbackNotice = getCallbackNotice(searchParams, safeNextParam);
+  const intentDescription = getIntentDescription(safeNextParam);
+
+  async function handleResendVerification(targetEmail?: string) {
+    const emailToVerify = (targetEmail ?? email).trim().toLowerCase();
+    const emailCheck = z.string().email().safeParse(emailToVerify);
+    if (!emailCheck.success) {
+      const msg = "Enter your email address above so we know where to send the link.";
+      setErrorMsg(msg);
+      toast.warning("Email address needed", msg);
+      return;
+    }
+
+    setResending(true);
+    try {
+      const res = await fetch("/api/auth/resend-verification", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: emailToVerify,
+          next: safeNextParam || undefined,
+        }),
+      });
+      const payload = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) {
+        const msg = payload.error ?? "Could not resend verification email.";
+        toast.error("Resend failed", msg);
+        return;
+      }
+      toast.success(
+        "Verification email sent",
+        payload.message ?? `Check ${emailToVerify} for your confirmation link.`,
+      );
+    } catch {
+      toast.error("Network error", "Could not resend verification email right now.");
+    } finally {
+      setResending(false);
+    }
+  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMsg(null);
+    setNeedsVerificationPrompt(false);
 
     const validation = isSignup
       ? signupSchema.safeParse({ fullName, email, password })
@@ -79,19 +216,38 @@ export function AuthForm({ mode }: AuthFormProps) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify(validation.data),
+        body: JSON.stringify({
+          ...validation.data,
+          ...(isSignup && safeNextParam ? { next: safeNextParam } : {}),
+        }),
       });
 
       const payload = (await res.json()) as {
         ok?: boolean;
         destination?: string;
+        requiresEmailVerification?: boolean;
+        email?: string;
+        message?: string;
         error?: string;
       };
 
       if (!res.ok || !payload.ok) {
         const msg = payload.error ?? "Authentication failed. Please try again.";
         setErrorMsg(msg);
+        if (payload.requiresEmailVerification) {
+          setNeedsVerificationPrompt(true);
+        }
         toast.error(isSignup ? "Sign up failed" : "Sign in failed", msg);
+        return;
+      }
+
+      if (isSignup && payload.requiresEmailVerification) {
+        const registeredEmail = payload.email ?? validation.data.email.toLowerCase();
+        setPendingVerificationEmail(registeredEmail);
+        toast.success(
+          "Verification email sent",
+          `Check ${registeredEmail} to verify your email address.`,
+        );
         return;
       }
 
@@ -99,8 +255,7 @@ export function AuthForm({ mode }: AuthFormProps) {
         isSignup ? "Account created" : "Welcome back",
         "Redirecting to your workspace...",
       );
-      const safeNext = getSafeNextPath(searchParams.get("next"));
-      const destination = safeNext ?? payload.destination ?? "/dashboard";
+      const destination = safeNextParam || payload.destination || "/dashboard";
       window.location.assign(destination);
     } catch (err) {
       const msg =
@@ -114,7 +269,65 @@ export function AuthForm({ mode }: AuthFormProps) {
     }
   }
 
-  const displayedError = errorMsg ?? initialBannerError;
+  if (pendingVerificationEmail) {
+    return (
+      <div className="w-full">
+        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
+              <MailCheck className="h-5 w-5" />
+            </div>
+            <Badge tone="warning" dot>
+              Unverified · Check inbox
+            </Badge>
+          </div>
+
+          <h1 className="mt-5 text-2xl font-semibold tracking-tight text-slate-900">
+            Verify your email
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-600">
+            We sent a verification link to{" "}
+            <span className="font-medium text-slate-900">{pendingVerificationEmail}</span>.
+            Click the link in that email to activate your Digital Heroes account.
+          </p>
+
+          <div className="mt-6 space-y-3 border-t border-slate-100 pt-5">
+            <button
+              type="button"
+              disabled={resending}
+              onClick={() => void handleResendVerification(pendingVerificationEmail)}
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 shadow-xs transition-colors hover:bg-slate-50 disabled:opacity-60"
+            >
+              {resending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
+              )}
+              {resending ? "Sending email…" : "Resend verification email"}
+            </button>
+
+            <Link
+              href={buildAuthHrefWithIntent("/login", safeNextParam)}
+              className="flex w-full items-center justify-center rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-600"
+            >
+              Continue to Sign in
+            </Link>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setPendingVerificationEmail(null)}
+            className="mt-4 w-full text-center text-xs font-medium text-slate-500 hover:text-slate-800"
+          >
+            Used a different email? Go back
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const showResendAction =
+    needsVerificationPrompt || Boolean(callbackNotice?.allowResend && !errorMsg);
 
   return (
     <div className="w-full">
@@ -127,15 +340,74 @@ export function AuthForm({ mode }: AuthFormProps) {
             ? "Save designs, approve proofs and reorder past jobs."
             : "Sign in to manage your orders, proofs and saved designs."}
         </p>
+        {intentDescription && (
+          <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-700">
+            {intentDescription}
+          </p>
+        )}
       </div>
 
-      {displayedError && (
+      {callbackNotice && !errorMsg && (
+        <div
+          role={callbackNotice.tone === "error" ? "alert" : "status"}
+          className={`mb-5 rounded-lg border px-3.5 py-3 text-sm ${
+            callbackNotice.tone === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+              : callbackNotice.tone === "warning"
+                ? "border-amber-200 bg-amber-50 text-amber-900"
+                : "border-red-200 bg-red-50 text-red-800"
+          }`}
+        >
+          <div className="flex items-start gap-2">
+            {callbackNotice.tone === "success" ? (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+            ) : (
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            )}
+            <span>{callbackNotice.message}</span>
+          </div>
+          {callbackNotice.allowResend && (
+            <button
+              type="button"
+              disabled={resending}
+              onClick={() => void handleResendVerification()}
+              className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold underline underline-offset-4 hover:opacity-80 disabled:opacity-60"
+            >
+              {resending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              {resending ? "Sending…" : "Resend verification email"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {errorMsg && (
         <div
           role="alert"
-          className="mb-5 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800"
+          className="mb-5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-800"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          {displayedError}
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          {showResendAction && (
+            <button
+              type="button"
+              disabled={resending}
+              onClick={() => void handleResendVerification()}
+              className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-red-900 underline underline-offset-4 hover:opacity-80 disabled:opacity-60"
+            >
+              {resending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              {resending ? "Sending…" : "Resend verification email"}
+            </button>
+          )}
         </div>
       )}
 
@@ -223,7 +495,7 @@ export function AuthForm({ mode }: AuthFormProps) {
       <p className="mt-8 text-center text-sm text-slate-500">
         {isSignup ? "Already have an account? " : "New to Digital Heroes? "}
         <Link
-          href={isSignup ? "/login" : "/signup"}
+          href={buildAuthHrefWithIntent(isSignup ? "/login" : "/signup", safeNextParam)}
           className="font-semibold text-brand-600 hover:text-brand-700"
         >
           {isSignup ? "Sign in" : "Create an account"}
