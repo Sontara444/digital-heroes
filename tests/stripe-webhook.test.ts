@@ -537,4 +537,22 @@ describe("Stripe Webhook Handler (/api/webhooks/stripe)", () => {
     const res = await POST(req);
     expect(res.status).toBe(400);
   });
+
+  it("rejects live-mode webhook events when configured with a sk_test_ key", async () => {
+    const req = buildSignedWebhookRequest({
+      id: "evt_live_mismatch_1",
+      object: "event",
+      livemode: true,
+      type: "checkout.session.completed",
+      data: { object: makeCheckoutSessionObject({ payment_status: "paid" }) },
+    });
+
+    const res = await POST(req);
+    const body = await res.json();
+
+    expect(res.status).toBe(400);
+    expect(body.error).toContain("livemode");
+    expect(mockStore.db.payments[0].status).toBe("pending");
+    expect(executeServerPrintJobMock).not.toHaveBeenCalled();
+  });
 });

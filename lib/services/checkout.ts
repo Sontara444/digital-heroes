@@ -46,6 +46,22 @@ export type PlaceOrderResult =
           };
     };
 
+export type StripeExecutionMode = "live" | "test" | "sandbox";
+
+/**
+ * Classifies the configured Stripe secret key into an explicit execution mode:
+ * - `"live"`: strictly requires an `sk_live_` key (real charges)
+ * - `"test"`: requires an `sk_test_` key (Stripe Hosted Checkout in Test Mode)
+ * - `"sandbox"`: fallback when no valid Stripe secret key is configured
+ */
+export function resolveStripeMode(stripeKey?: string | null): StripeExecutionMode {
+  const normalized = stripeKey?.trim();
+  if (!normalized) return "sandbox";
+  if (normalized.startsWith("sk_live_")) return "live";
+  if (normalized.startsWith("sk_test_")) return "test";
+  return "sandbox";
+}
+
 function generateOrderNumber(): string {
   const datePart = new Date().toISOString().slice(0, 10).replaceAll("-", "");
   const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
@@ -154,8 +170,11 @@ export async function placeOrder(options: {
   });
 
   // 4. Create order
-  const stripeKey = process.env.STRIPE_SECRET_KEY;
-  const isLiveStripe = Boolean(stripeKey && stripeKey.startsWith("sk_"));
+  const stripeKey = process.env.STRIPE_SECRET_KEY?.trim();
+  const stripeMode = resolveStripeMode(stripeKey);
+  const isLiveStripe = stripeMode === "live";
+  const isTestStripe = stripeMode === "test";
+  const useStripeCheckout = isLiveStripe || isTestStripe;
 
   const { data: order, error: orderErr } = await admin
     .from("orders")
@@ -163,7 +182,7 @@ export async function placeOrder(options: {
       order_number: orderNumber,
       user_id: session.userId,
       organization_id: session.profile.organizationId,
-      pipeline_stage: isLiveStripe ? "ORDER" : "PRODUCTION",
+      pipeline_stage: useStripeCheckout ? "ORDER" : "PRODUCTION",
       subtotal_ex_vat: breakdown.subtotalExVat,
       discount_total: breakdown.discountTotalExVat,
       vat_total: breakdown.vatAmount,
@@ -226,15 +245,15 @@ export async function placeOrder(options: {
   await admin.from("order_status_history").insert({
     order_id: order.id,
     from_stage: "QUOTE",
-    to_stage: isLiveStripe ? "ORDER" : "PRODUCTION",
+    to_stage: useStripeCheckout ? "ORDER" : "PRODUCTION",
     changed_by: session.userId,
-    notes: isLiveStripe
-      ? `${historyContext}Order created; awaiting Stripe payment confirmation.`
+    notes: useStripeCheckout
+      ? `${historyContext}Order created; awaiting Stripe ${isTestStripe ? "Test Mode " : ""}payment confirmation.`
       : `${historyContext}Order captured in sandbox test mode with approved Proof ${proof.version_label}.`,
   });
 
-  // 5A. Live Stripe Checkout Session (when STRIPE_SECRET_KEY is configured)
-  if (isLiveStripe && stripeKey) {
+  // 5A. Stripe Hosted Checkout Session (Test Mode for `sk_test_`, Live Mode for `sk_live_`)
+  if (useStripeCheckout && stripeKey) {
     const stripe = new Stripe(stripeKey);
     const checkoutSession = await stripe.checkout.sessions.create({
       mode: "payment",

@@ -41,6 +41,17 @@ export async function POST(request: Request) {
     );
   }
 
+  if (typeof event.livemode === "boolean") {
+    const expectsLive = stripeKey.trim().startsWith("sk_live_");
+    const expectsTest = stripeKey.trim().startsWith("sk_test_");
+    if ((expectsTest && event.livemode) || (expectsLive && !event.livemode)) {
+      return NextResponse.json(
+        { error: "Stripe event livemode does not match configured API key mode." },
+        { status: 400 },
+      );
+    }
+  }
+
   try {
     const admin = createSupabaseAdminClient();
     const result = await handleStripeWebhookEvent({ event, stripe, admin });
