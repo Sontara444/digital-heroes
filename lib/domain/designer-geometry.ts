@@ -1,4 +1,5 @@
 import { clampElementToPrintArea, fitTextToBox } from "@/lib/domain/fitting";
+import { findDesignElementPreset } from "@/lib/domain/designer-elements";
 import type { CanvasElement, PrintAreaBounds } from "@/types/domain";
 
 export type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
@@ -36,8 +37,10 @@ export function getElementDisplayName(el: CanvasElement, index = 0): string {
       return `Circle ${index + 1}`;
     case "line":
       return `Line ${index + 1}`;
-    default:
-      return `Rectangle ${index + 1}`;
+    default: {
+      const preset = findDesignElementPreset(el.shapeType);
+      return preset ? `${preset.label} ${index + 1}` : `Rectangle ${index + 1}`;
+    }
   }
 }
 
@@ -530,4 +533,51 @@ export function reflowElementsForPrintArea(options: {
 
     return clampElementToPrintArea(nextElement, nextBounds);
   });
+}
+
+export type DistributionAxis = "horizontal" | "vertical";
+
+/**
+ * Distributes 3+ unlocked selected elements evenly between the outermost pair
+ * along `axis` while keeping every element strictly inside `bounds`.
+ */
+export function distributeElementsEvenly(options: {
+  elements: CanvasElement[];
+  selectedIds: string[];
+  axis: DistributionAxis;
+  bounds: PrintAreaBounds;
+}): CanvasElement[] {
+  const { elements, selectedIds, axis, bounds } = options;
+  const targets = elements.filter((el) => selectedIds.includes(el.id) && !el.locked);
+  if (targets.length < 3) {
+    return elements;
+  }
+
+  const sorted = [...targets].sort((a, b) =>
+    axis === "horizontal" ? a.xMm - b.xMm : a.yMm - b.yMm,
+  );
+
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  const spanStart = axis === "horizontal" ? first.xMm : first.yMm;
+  const spanEnd =
+    axis === "horizontal" ? last.xMm + last.widthMm : last.yMm + last.heightMm;
+  const totalOccupied = sorted.reduce(
+    (sum, item) => sum + (axis === "horizontal" ? item.widthMm : item.heightMm),
+    0,
+  );
+  const gap = (spanEnd - spanStart - totalOccupied) / (sorted.length - 1);
+
+  const updatedPositions = new Map<string, CanvasElement>();
+  let cursor = spanStart;
+  for (const item of sorted) {
+    const placed =
+      axis === "horizontal"
+        ? clampElementToPrintArea({ ...item, xMm: cursor }, bounds)
+        : clampElementToPrintArea({ ...item, yMm: cursor }, bounds);
+    updatedPositions.set(item.id, placed);
+    cursor += (axis === "horizontal" ? item.widthMm : item.heightMm) + gap;
+  }
+
+  return elements.map((el) => updatedPositions.get(el.id) ?? el);
 }

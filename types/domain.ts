@@ -177,6 +177,50 @@ export interface PriceBreakdown {
   unitPriceIncVat: number;
 }
 
+export type TextFontWeight = "light" | "normal" | "medium" | "bold";
+
+export type ShapeElementType =
+  | "rect"
+  | "circle"
+  | "line"
+  | "triangle"
+  | "diamond"
+  | "hexagon"
+  | "star"
+  | "heart"
+  | "bolt"
+  | "shield"
+  | "sparkles"
+  | "award"
+  | "crown"
+  | "arrow-right"
+  | "pill"
+  | "starburst"
+  | "ribbon"
+  | "check-badge"
+  | "verified-seal";
+
+export type BackgroundPatternType =
+  | "none"
+  | "dots"
+  | "grid"
+  | "stripes"
+  | "confetti"
+  | "hearts";
+
+export interface BackgroundSettings {
+  fillType?: "solid" | "gradient";
+  gradientFromHex?: string;
+  gradientToHex?: string;
+  gradientAngleDeg?: number;
+  opacity?: number;
+  imageDataUrl?: string;
+  imageStoragePath?: string;
+  pattern?: BackgroundPatternType;
+  patternColorHex?: string;
+  patternOpacity?: number;
+}
+
 export interface CanvasElement {
   id: string;
   kind: "text" | "logo" | "shape";
@@ -188,14 +232,28 @@ export interface CanvasElement {
   text?: string;
   fontFamily?: "sans" | "mono" | "display";
   fontSizePt?: number;
-  fontWeight?: "normal" | "bold";
+  fontWeight?: TextFontWeight;
+  letterSpacingEm?: number;
+  lineHeight?: number;
+  textStrokeColorHex?: string;
+  textStrokeWidthMm?: number;
+  shadowEnabled?: boolean;
+  shadowColorHex?: string;
+  shadowOpacity?: number;
+  shadowBlurMm?: number;
+  shadowOffsetXMm?: number;
+  shadowOffsetYMm?: number;
   colorHex?: string;
   align?: "left" | "center" | "right";
   logoDataUrl?: string;
   logoStoragePath?: string;
   naturalAspectRatio?: number;
   lockAspectRatio?: boolean;
-  shapeType?: "rect" | "circle" | "line";
+  borderColorHex?: string;
+  borderWidthMm?: number;
+  flipX?: boolean;
+  flipY?: boolean;
+  shapeType?: ShapeElementType;
   fillColorHex?: string;
   strokeColorHex?: string;
   strokeWidthMm?: number;
@@ -221,6 +279,7 @@ export interface DesignDocumentState {
   dpi: number;
   printAreaBounds: PrintAreaBounds;
   backgroundColorHex: string;
+  background?: BackgroundSettings;
   elements: CanvasElement[];
   uploadedArtwork?: {
     fileName: string;

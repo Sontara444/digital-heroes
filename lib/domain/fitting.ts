@@ -40,6 +40,8 @@ export function fitTextToBox(options: {
   shrinkToFit?: boolean;
   minTrackingEm?: number;
   maxTrackingEm?: number;
+  customLetterSpacingEm?: number;
+  lineHeightMultiplier?: number;
 }): FittedTextResult {
   const cleanText = options.text.trim();
   const fontFamily = options.fontFamily ?? "sans";
@@ -51,7 +53,20 @@ export function fitTextToBox(options: {
   );
   const shrinkToFit = options.shrinkToFit ?? true;
   const minTrackingEm = options.minTrackingEm ?? -0.04;
-  const maxTrackingEm = options.maxTrackingEm ?? 0.04;
+  const customTrack =
+    typeof options.customLetterSpacingEm === "number" &&
+    Number.isFinite(options.customLetterSpacingEm)
+      ? Math.max(-0.08, Math.min(0.35, options.customLetterSpacingEm))
+      : undefined;
+  const maxTrackingEm = Math.max(
+    options.maxTrackingEm ?? 0.04,
+    customTrack ?? -0.04,
+  );
+  const lineHeightMult =
+    typeof options.lineHeightMultiplier === "number" &&
+    Number.isFinite(options.lineHeightMultiplier)
+      ? Math.max(0.85, Math.min(2.4, options.lineHeightMultiplier))
+      : 1.18;
 
   const safeWidthMm = Math.max(4, options.boxWidthMm - 1);
   const safeHeightMm = Math.max(4, options.boxHeightMm - 1);
@@ -60,22 +75,38 @@ export function fitTextToBox(options: {
     return {
       text: "",
       fontSizePt: startPt,
-      letterSpacingEm: 0,
+      letterSpacingEm: customTrack ?? 0,
       lines: [""],
       fitsInsideBox: true,
     };
   }
 
+  const startTrack = customTrack ?? 0;
+
   // Try from preferred/max size down to minFontPt
   const stepPt = 0.5;
   for (let pt = startPt; pt >= minFontPt; pt -= stepPt) {
-    const lineHeightMm = pt * MM_PER_PT * 1.18;
+    const lineHeightMm = pt * MM_PER_PT * lineHeightMult;
     if (lineHeightMm > safeHeightMm && shrinkToFit) {
       continue;
     }
 
-    // 1) Try single line with normal or slightly compressed horizontal tracking
-    for (let track = 0; track >= minTrackingEm; track -= 0.01) {
+    // 1) Try single line starting from custom/default tracking down to tightest allowed tracking
+    if (
+      customTrack !== undefined &&
+      estimateTextWidthMm(cleanText, pt, customTrack, fontFamily) <= safeWidthMm &&
+      lineHeightMm <= safeHeightMm
+    ) {
+      return {
+        text: cleanText,
+        fontSizePt: Number(pt.toFixed(1)),
+        letterSpacingEm: Number(customTrack.toFixed(3)),
+        lines: [cleanText],
+        fitsInsideBox: true,
+      };
+    }
+
+    for (let track = startTrack; track >= minTrackingEm; track -= 0.01) {
       const width = estimateTextWidthMm(cleanText, pt, track, fontFamily);
       if (width <= safeWidthMm && lineHeightMm <= safeHeightMm) {
         return {
@@ -91,11 +122,12 @@ export function fitTextToBox(options: {
     // 2) Try word-wrapping across multiple lines if box height permits
     const words = cleanText.split(/\s+/);
     if (words.length > 1) {
+      const wrapTrack = customTrack ?? 0;
       const lines: string[] = [];
       let current = words[0];
       for (let i = 1; i < words.length; i++) {
         const candidate = `${current} ${words[i]}`;
-        if (estimateTextWidthMm(candidate, pt, 0, fontFamily) <= safeWidthMm) {
+        if (estimateTextWidthMm(candidate, pt, wrapTrack, fontFamily) <= safeWidthMm) {
           current = candidate;
         } else {
           lines.push(current);
@@ -105,13 +137,15 @@ export function fitTextToBox(options: {
       lines.push(current);
 
       const allLinesFitWidth = lines.every(
-        (line) => estimateTextWidthMm(line, pt, minTrackingEm, fontFamily) <= safeWidthMm,
+        (line) =>
+          estimateTextWidthMm(line, pt, Math.min(wrapTrack, minTrackingEm), fontFamily) <=
+          safeWidthMm,
       );
       if (allLinesFitWidth && lines.length * lineHeightMm <= safeHeightMm) {
         return {
           text: cleanText,
           fontSizePt: Number(pt.toFixed(1)),
-          letterSpacingEm: 0,
+          letterSpacingEm: Number(wrapTrack.toFixed(3)),
           lines,
           fitsInsideBox: true,
         };
@@ -124,19 +158,63 @@ export function fitTextToBox(options: {
   }
 
   // Fallback at minimum font size & tightest tracking
+  const fallbackTrack = customTrack ?? minTrackingEm;
   const fallbackWidth = estimateTextWidthMm(
     cleanText,
     minFontPt,
-    minTrackingEm,
+    fallbackTrack,
     fontFamily,
   );
   return {
     text: cleanText,
     fontSizePt: minFontPt,
-    letterSpacingEm: minTrackingEm,
+    letterSpacingEm: Number(fallbackTrack.toFixed(3)),
     lines: [cleanText],
     fitsInsideBox: fallbackWidth <= safeWidthMm,
   };
+}
+
+/** Computes consistent SVG text baseline/step/anchor metrics shared across canvas and export. */
+export function resolveTextSvgMetrics(options: {
+  element: CanvasElement;
+  displayText: string;
+  offsetX?: number;
+  offsetY?: number;
+}) {
+  const { element, displayText, offsetX = element.xMm, offsetY = element.yMm } = options;
+  const fitted = fitTextToBox({
+    text: displayText,
+    boxWidthMm: element.widthMm,
+    boxHeightMm: element.heightMm,
+    fontFamily: element.fontFamily,
+    minFontSizePt: element.minFontSizePt,
+    maxFontSizePt: element.maxFontSizePt ?? element.fontSizePt,
+    preferredFontSizePt: element.fontSizePt,
+    shrinkToFit: element.shrinkToFit ?? true,
+    minTrackingEm: element.minTrackingEm,
+    maxTrackingEm: element.maxTrackingEm,
+    customLetterSpacingEm: element.letterSpacingEm,
+    lineHeightMultiplier: element.lineHeight,
+  });
+
+  const lineHeightMult =
+    typeof element.lineHeight === "number" && Number.isFinite(element.lineHeight)
+      ? Math.max(0.85, Math.min(2.4, element.lineHeight))
+      : 1.18;
+  const fontSizeMm = fitted.fontSizePt * MM_PER_PT;
+  const lineStepMm = fontSizeMm * lineHeightMult;
+  const totalTextHeight = fitted.lines.length * lineStepMm;
+  const startY = offsetY + (element.heightMm - totalTextHeight) / 2 + fontSizeMm * 0.85;
+  const anchor: "start" | "middle" | "end" =
+    element.align === "left" ? "start" : element.align === "right" ? "end" : "middle";
+  const anchorX =
+    element.align === "left"
+      ? offsetX + 1
+      : element.align === "right"
+        ? offsetX + element.widthMm - 1
+        : offsetX + element.widthMm / 2;
+
+  return { fitted, fontSizeMm, lineStepMm, startY, anchor, anchorX };
 }
 
 /**

@@ -7,12 +7,18 @@ import { renderDesignToSvg } from "@/lib/domain/svg-renderer";
 import { calculateConfigurationPrice } from "@/lib/domain/pricing";
 import {
   alignElementInPrintArea,
+  distributeElementsEvenly,
   fitLogoDimensionsToBounds,
   getElementDisplayName,
   normalizeRotationDeg,
   reflowElementsForPrintArea,
   type CanvasAlignment,
+  type DistributionAxis,
 } from "@/lib/domain/designer-geometry";
+import {
+  findDesignElementPreset,
+  normalizeHexColor,
+} from "@/lib/domain/designer-elements";
 import {
   resolveDimensionsForOrientation,
   resolveOrientationFromDimensions,
@@ -20,11 +26,13 @@ import {
 import { buildLoginRedirectUrl } from "@/lib/auth/redirect-url";
 import type { ProductConfigurationBundle } from "@/lib/services/pricing-catalogue";
 import type {
+  BackgroundSettings,
   CanvasElement,
   DesignDocumentState,
   Orientation,
   PrintAreaBounds,
   ProductTemplate,
+  ShapeElementType,
 } from "@/types/domain";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -69,9 +77,11 @@ interface WebToPrintDesignerProps {
 interface CanvasHistorySnapshot {
   elements: CanvasElement[];
   backgroundColorHex: string;
+  background?: BackgroundSettings;
 }
 
 const DESIGNER_DRAFT_STORAGE_KEY = "dh_designer_draft_v1";
+const RECENT_COLORS_STORAGE_KEY = "dh_designer_recent_colors_v1";
 const MAX_HISTORY_SNAPSHOTS = 40;
 
 function computePrintAreaBounds(w: number, h: number): PrintAreaBounds {
@@ -233,6 +243,15 @@ export function WebToPrintDesigner({
   const [backgroundColorHex, setBackgroundColorHex] = useState(
     initialSavedDesign?.designState.backgroundColorHex ?? "#FAF9F5",
   );
+  const [background, setBackground] = useState<BackgroundSettings | undefined>(
+    initialSavedDesign?.designState.background,
+  );
+  const [recentColors, setRecentColors] = useState<string[]>([
+    "#18181B",
+    "#C84B1F",
+    "#2563EB",
+    "#059669",
+  ]);
   const [elements, setElements] = useState<CanvasElement[]>(() => {
     if (initialSavedDesign?.designState.elements?.length) {
       return initialSavedDesign.designState.elements;
@@ -335,12 +354,12 @@ export function WebToPrintDesigner({
 
   const pushHistorySnapshot = useCallback(
     (snapshot?: CanvasHistorySnapshot) => {
-      const point = snapshot ?? { elements, backgroundColorHex };
+      const point = snapshot ?? { elements, backgroundColorHex, background };
       setPastSnapshots((prev) => [...prev.slice(-(MAX_HISTORY_SNAPSHOTS - 1)), point]);
       setFutureSnapshots([]);
       setHasUnsavedChanges(true);
     },
-    [elements, backgroundColorHex],
+    [elements, backgroundColorHex, background],
   );
 
   const handleUndo = useCallback(() => {
@@ -349,16 +368,17 @@ export function WebToPrintDesigner({
       const target = prev[prev.length - 1];
       setFutureSnapshots((fut) => [
         ...fut.slice(-(MAX_HISTORY_SNAPSHOTS - 1)),
-        { elements, backgroundColorHex },
+        { elements, backgroundColorHex, background },
       ]);
       setElements(target.elements);
       setBackgroundColorHex(target.backgroundColorHex);
+      setBackground(target.background);
       const validIds = new Set(target.elements.map((el) => el.id));
       setSelectedIds((sel) => sel.filter((id) => validIds.has(id)));
       setHasUnsavedChanges(true);
       return prev.slice(0, -1);
     });
-  }, [elements, backgroundColorHex]);
+  }, [elements, backgroundColorHex, background]);
 
   const handleRedo = useCallback(() => {
     setFutureSnapshots((prev) => {
@@ -366,16 +386,51 @@ export function WebToPrintDesigner({
       const target = prev[prev.length - 1];
       setPastSnapshots((past) => [
         ...past.slice(-(MAX_HISTORY_SNAPSHOTS - 1)),
-        { elements, backgroundColorHex },
+        { elements, backgroundColorHex, background },
       ]);
       setElements(target.elements);
       setBackgroundColorHex(target.backgroundColorHex);
+      setBackground(target.background);
       const validIds = new Set(target.elements.map((el) => el.id));
       setSelectedIds((sel) => sel.filter((id) => validIds.has(id)));
       setHasUnsavedChanges(true);
       return prev.slice(0, -1);
     });
-  }, [elements, backgroundColorHex]);
+  }, [elements, backgroundColorHex, background]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const stored = window.localStorage.getItem(RECENT_COLORS_STORAGE_KEY);
+        if (!stored) return;
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) {
+          const clean = parsed
+            .map((item) => (typeof item === "string" ? normalizeHexColor(item) : null))
+            .filter((item): item is string => Boolean(item))
+            .slice(0, 8);
+          if (clean.length > 0) setRecentColors(clean);
+        }
+      } catch {
+        // Ignore storage access errors cleanly.
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const recordRecentColor = useCallback((rawHex: string) => {
+    const normalized = normalizeHexColor(rawHex);
+    if (!normalized) return;
+    setRecentColors((prev) => {
+      const next = [normalized, ...prev.filter((c) => c !== normalized)].slice(0, 8);
+      try {
+        window.localStorage.setItem(RECENT_COLORS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors cleanly.
+      }
+      return next;
+    });
+  }, []);
 
   const redirectToAuthWithDraft = useCallback(() => {
     try {
@@ -391,6 +446,7 @@ export function WebToPrintDesigner({
           designTitle,
           mode,
           backgroundColorHex,
+          background,
           widthMm,
           heightMm,
           orientation,
@@ -410,6 +466,7 @@ export function WebToPrintDesigner({
     designTitle,
     mode,
     backgroundColorHex,
+    background,
     widthMm,
     heightMm,
     orientation,
@@ -430,6 +487,7 @@ export function WebToPrintDesigner({
           designTitle?: string;
           mode?: "designer" | "upload";
           backgroundColorHex?: string;
+          background?: BackgroundSettings;
           widthMm?: number;
           heightMm?: number;
           orientation?: Orientation;
@@ -443,6 +501,7 @@ export function WebToPrintDesigner({
         if (draft.designTitle) setDesignTitle(draft.designTitle);
         if (draft.mode) setMode(draft.mode);
         if (draft.backgroundColorHex) setBackgroundColorHex(draft.backgroundColorHex);
+        if (draft.background) setBackground(draft.background);
         if (typeof draft.widthMm === "number") setWidthMm(draft.widthMm);
         if (typeof draft.heightMm === "number") setHeightMm(draft.heightMm);
         if (draft.orientation) {
@@ -501,6 +560,7 @@ export function WebToPrintDesigner({
     setFutureSnapshots([]);
     setHasUnsavedChanges(false);
     setShowPreview(false);
+    setBackground(undefined);
     toast.info(`Switched to ${next.product.name}`);
   }
 
@@ -574,7 +634,7 @@ export function WebToPrintDesigner({
   }
 
   function handleStartTransform() {
-    transformBaselineRef.current = { elements, backgroundColorHex };
+    transformBaselineRef.current = { elements, backgroundColorHex, background };
     didMutateDuringTransformRef.current = false;
   }
 
@@ -596,9 +656,67 @@ export function WebToPrintDesigner({
   }
 
   function changeBackground(hex: string) {
-    if (hex === backgroundColorHex) return;
     pushHistorySnapshot();
     setBackgroundColorHex(hex);
+    setBackground((prev) =>
+      prev?.fillType === "gradient" ? { ...prev, fillType: "solid" } : prev,
+    );
+  }
+
+  function changeBackgroundSettings(patch: Partial<BackgroundSettings>) {
+    pushHistorySnapshot();
+    setBackground((prev) => ({ ...(prev ?? {}), ...patch }));
+  }
+
+  function clearBackgroundImage() {
+    pushHistorySnapshot();
+    setBackground((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev };
+      delete next.imageDataUrl;
+      delete next.imageStoragePath;
+      return next;
+    });
+  }
+
+  async function handleBackgroundImageUpload(
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusyAction("Uploading background...");
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("kind", "background_image");
+      const res = await fetch("/api/assets/upload", { method: "POST", body: form });
+      if (res.status === 401) {
+        redirectToAuthWithDraft();
+        return;
+      }
+      const data = (await res.json()) as {
+        dataUrl?: string;
+        storagePath?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.dataUrl) {
+        toast.error(
+          "Background upload failed",
+          data.error ?? "Please upload a PNG, JPG, JPEG, SVG, or WebP image.",
+        );
+        return;
+      }
+      changeBackgroundSettings({
+        imageDataUrl: data.dataUrl,
+        imageStoragePath: data.storagePath,
+      });
+      toast.success("Background image added", file.name);
+    } catch {
+      toast.error("Network error", "Could not upload background image right now.");
+    } finally {
+      setBusyAction(null);
+      e.target.value = "";
+    }
   }
 
   function addTextElement(
@@ -644,19 +762,25 @@ export function WebToPrintDesigner({
   }
 
   function addShapeElement(
-    shapeType: "rect" | "circle" | "line",
+    shapeType: ShapeElementType,
     position?: { xMm: number; yMm: number },
   ) {
-    const defaultW =
+    const preset = findDesignElementPreset(shapeType);
+    const ratio = preset?.defaultAspectRatio ?? 1;
+    const baseMax = Math.min(28, printAreaBounds.widthMm * 0.35, printAreaBounds.heightMm * 0.35);
+
+    const side =
       shapeType === "line"
         ? Math.min(60, printAreaBounds.widthMm * 0.6)
-        : Math.min(28, printAreaBounds.widthMm * 0.35);
-    const defaultH =
+        : ratio >= 1
+          ? baseMax
+          : Math.max(8, baseMax * ratio);
+    const height =
       shapeType === "line"
         ? 4
-        : Math.min(28, printAreaBounds.heightMm * 0.35);
-    const side = shapeType === "circle" ? Math.min(defaultW, defaultH) : defaultW;
-    const height = shapeType === "circle" ? side : defaultH;
+        : ratio >= 1
+          ? Math.max(8, side / ratio)
+          : baseMax;
 
     const rawX = position
       ? position.xMm - side / 2
@@ -665,21 +789,21 @@ export function WebToPrintDesigner({
       ? position.yMm - height / 2
       : printAreaBounds.yMm + (printAreaBounds.heightMm - height) / 2;
 
+    const lockAspect =
+      shapeType !== "rect" && shapeType !== "line" && shapeType !== "pill" && shapeType !== "ribbon";
+
     const newEl = clampElementToPrintArea(
       {
         id: createUniqueElementId("shp"),
         kind: "shape",
         shapeType,
-        layerName:
-          shapeType === "rect"
-            ? "Rectangle"
-            : shapeType === "circle"
-              ? "Circle"
-              : "Line",
-        fillColorHex: shapeType === "line" ? "transparent" : "#C84B1F",
-        strokeColorHex: "#18181B",
-        strokeWidthMm: shapeType === "line" ? 1 : 0,
+        layerName: preset?.label ?? "Rectangle",
+        fillColorHex: preset?.defaultFill ?? (shapeType === "line" ? "transparent" : "#C84B1F"),
+        strokeColorHex: preset?.defaultStroke ?? "#18181B",
+        strokeWidthMm: preset?.defaultStrokeWidthMm ?? (shapeType === "line" ? 1 : 0),
         cornerRadiusMm: shapeType === "rect" ? 2 : 0,
+        lockAspectRatio: lockAspect,
+        naturalAspectRatio: Number((side / Math.max(4, height)).toFixed(4)),
         opacity: 1,
         xMm: rawX,
         yMm: rawY,
@@ -889,7 +1013,7 @@ export function WebToPrintDesigner({
     try {
       const payload = JSON.parse(payloadJson) as
         | (TextPresetPayload & { kind: "text" })
-        | { kind: "shape"; shapeType: "rect" | "circle" | "line" }
+        | { kind: "shape"; shapeType: ShapeElementType }
         | {
             kind: "logo";
             dataUrl: string;
@@ -1052,6 +1176,22 @@ export function WebToPrintDesigner({
           ? alignElementInPrintArea(el, printAreaBounds, alignment)
           : el,
       ),
+    );
+  }
+
+  function handleDistributeSelected(axis: DistributionAxis) {
+    const movable = elements.filter(
+      (el) => selectedIds.includes(el.id) && !el.locked,
+    );
+    if (movable.length < 3) return;
+    pushHistorySnapshot();
+    setElements((prev) =>
+      distributeElementsEvenly({
+        elements: prev,
+        selectedIds,
+        axis,
+        bounds: printAreaBounds,
+      }),
     );
   }
 
@@ -1315,6 +1455,7 @@ export function WebToPrintDesigner({
       dpi: schema.targetDpi,
       printAreaBounds,
       backgroundColorHex,
+      background,
       elements,
       uploadedArtwork,
       csvMerge:
@@ -1337,6 +1478,7 @@ export function WebToPrintDesigner({
       schema.targetDpi,
       printAreaBounds,
       backgroundColorHex,
+      background,
       elements,
       uploadedArtwork,
       csvFileName,
@@ -1584,7 +1726,13 @@ export function WebToPrintDesigner({
           templates={bundle.templates}
           supportsCsv={schema.supportsCsvVariableData}
           backgroundColorHex={backgroundColorHex}
+          background={background}
+          recentColors={recentColors}
           onChangeBackground={changeBackground}
+          onChangeBackgroundSettings={changeBackgroundSettings}
+          onCommitRecentColor={recordRecentColor}
+          onBackgroundImageUpload={(e) => void handleBackgroundImageUpload(e)}
+          onClearBackgroundImage={clearBackgroundImage}
           onAddTextPreset={(preset) => addTextElement(preset)}
           onAddShapePreset={(shapeType) => addShapeElement(shapeType)}
           onApplyTemplate={handleApplyTemplate}
@@ -1624,6 +1772,7 @@ export function WebToPrintDesigner({
           bleedMm={schema.defaultBleedMm}
           printAreaBounds={printAreaBounds}
           backgroundColorHex={backgroundColorHex}
+          background={background}
           mode={mode}
           uploadedArtwork={uploadedArtwork}
           elements={elements}
@@ -1663,6 +1812,9 @@ export function WebToPrintDesigner({
           printAreaBounds={printAreaBounds}
           onUpdateElement={updateElementCommit}
           onAlignSelected={handleAlignSelected}
+          onDistributeSelected={handleDistributeSelected}
+          recentColors={recentColors}
+          onCommitRecentColor={recordRecentColor}
           onDuplicateSelected={() => handleDuplicateIds(selectedIds)}
           onDeleteSelected={() => handleDeleteIds(selectedIds)}
           onToggleLock={handleToggleLock}

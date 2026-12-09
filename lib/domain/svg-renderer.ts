@@ -1,4 +1,13 @@
-import { clampElementToPrintArea, fitTextToBox } from "@/lib/domain/fitting";
+import { clampElementToPrintArea, resolveTextSvgMetrics } from "@/lib/domain/fitting";
+import {
+  buildBackgroundPatternMarkup,
+  buildDeterministicSvgScopeId,
+  buildElementSvgTransform,
+  findDesignElementPreset,
+  gradientCoordsForAngle,
+  normalizeHexColor,
+  resolveSvgFontWeight,
+} from "@/lib/domain/designer-elements";
 import { isSafeImageDataUrl } from "@/lib/security/svg-safety";
 import type { CanvasElement, DesignDocumentState } from "@/types/domain";
 
@@ -43,6 +52,11 @@ export function renderDesignToSvg(
   const bleed = options.includeBleed ? doc.bleedMm : 0;
   const totalWidth = doc.widthMm + bleed * 2;
   const totalHeight = doc.heightMm + bleed * 2;
+  const bg = doc.background;
+  const scopeId = buildDeterministicSvgScopeId(
+    `${doc.widthMm}x${doc.heightMm}:${doc.backgroundColorHex}:${bg?.fillType ?? "solid"}:${bg?.pattern ?? "none"}:${doc.elements.map((e) => e.id).join(",")}`,
+  );
+  const defsParts: string[] = [];
 
   // In upload mode the customer's finished artwork replaces the template entirely,
   // and the print engine prints only that file — so template layers are not drawn,
@@ -51,7 +65,7 @@ export function renderDesignToSvg(
 
   const elementsMarkup = (isUploadMode ? [] : doc.elements)
     .filter((rawEl) => rawEl.visible !== false)
-    .map((rawEl) => {
+    .map((rawEl, idx) => {
       const el = clampElementToPrintArea(rawEl, doc.printAreaBounds);
       const offsetX = el.xMm + bleed;
       const offsetY = el.yMm + bleed;
@@ -62,26 +76,50 @@ export function renderDesignToSvg(
           ? Math.max(0, Math.min(1, el.opacity))
           : 1;
       const attrs: string[] = [];
-      if (el.rotationDeg !== 0) {
-        attrs.push(`transform="rotate(${el.rotationDeg} ${cx.toFixed(2)} ${cy.toFixed(2)})"`);
+      const transform = buildElementSvgTransform({
+        rotationDeg: el.rotationDeg,
+        cx,
+        cy,
+        flipX: el.kind === "logo" ? el.flipX : false,
+        flipY: el.kind === "logo" ? el.flipY : false,
+      });
+      if (transform) {
+        attrs.push(`transform="${transform}"`);
       }
       if (opacity < 0.999) {
         attrs.push(`opacity="${opacity.toFixed(2)}"`);
+      }
+      if (el.shadowEnabled) {
+        const filterId = `${scopeId}_sh_${idx}`;
+        const shDx = Math.max(-6, Math.min(6, el.shadowOffsetXMm ?? 0.9));
+        const shDy = Math.max(-6, Math.min(6, el.shadowOffsetYMm ?? 0.9));
+        const shBlur = Math.max(0, Math.min(5, el.shadowBlurMm ?? 0.8));
+        const shColor = normalizeHexColor(el.shadowColorHex ?? "#0F172A") ?? "#0F172A";
+        const shOpacity = Math.max(0.05, Math.min(1, el.shadowOpacity ?? 0.35));
+        defsParts.push(
+          `<filter id="${filterId}" x="-40%" y="-40%" width="180%" height="180%"><feDropShadow dx="${shDx.toFixed(2)}" dy="${shDy.toFixed(2)}" stdDeviation="${shBlur.toFixed(2)}" flood-color="${shColor}" flood-opacity="${shOpacity.toFixed(2)}" /></filter>`,
+        );
+        attrs.push(`filter="url(#${filterId})"`);
       }
       const groupAttrs = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
 
       if (el.kind === "shape") {
         const fill = escapeXml(el.fillColorHex ?? "#F1F5F9");
         const stroke = escapeXml(el.strokeColorHex ?? "#0F172A");
-        const strokeWidth = Math.max(0.1, Math.min(10, el.strokeWidthMm ?? 0.6));
+        const strokeWidth =
+          el.strokeWidthMm !== undefined
+            ? Math.max(0, Math.min(10, el.strokeWidthMm))
+            : 0.6;
+        const resolvedStroke = strokeWidth > 0 ? stroke : "none";
 
         if (el.shapeType === "line") {
+          const lineStrokeWidth = Math.max(0.2, Math.min(10, el.strokeWidthMm ?? 0.8));
           const midY = offsetY + el.heightMm / 2;
           return `<g${groupAttrs}><line x1="${offsetX.toFixed(2)}" y1="${midY.toFixed(
             2,
           )}" x2="${(offsetX + el.widthMm).toFixed(2)}" y2="${midY.toFixed(
             2,
-          )}" stroke="${stroke}" stroke-width="${strokeWidth.toFixed(
+          )}" stroke="${stroke}" stroke-width="${lineStrokeWidth.toFixed(
             2,
           )}" stroke-linecap="round" /></g>`;
         }
@@ -91,30 +129,78 @@ export function renderDesignToSvg(
             2,
           )}" rx="${(el.widthMm / 2).toFixed(2)}" ry="${(el.heightMm / 2).toFixed(
             2,
-          )}" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth.toFixed(
+          )}" fill="${fill}" stroke="${resolvedStroke}" stroke-width="${strokeWidth.toFixed(
             2,
           )}" /></g>`;
         }
 
-        const rx = Math.max(0, Math.min(el.widthMm / 2, el.heightMm / 2, el.cornerRadiusMm ?? 0));
-        return `<g${groupAttrs}><rect x="${offsetX.toFixed(2)}" y="${offsetY.toFixed(
-          2,
-        )}" width="${el.widthMm.toFixed(2)}" height="${el.heightMm.toFixed(
-          2,
-        )}"${rx > 0 ? ` rx="${rx.toFixed(2)}"` : ""} fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth.toFixed(
-          2,
-        )}" /></g>`;
+        if (el.shapeType === "rect" || !el.shapeType) {
+          const rx = Math.max(
+            0,
+            Math.min(el.widthMm / 2, el.heightMm / 2, el.cornerRadiusMm ?? 0),
+          );
+          return `<g${groupAttrs}><rect x="${offsetX.toFixed(2)}" y="${offsetY.toFixed(
+            2,
+          )}" width="${el.widthMm.toFixed(2)}" height="${el.heightMm.toFixed(
+            2,
+          )}"${rx > 0 ? ` rx="${rx.toFixed(2)}"` : ""} fill="${fill}" stroke="${resolvedStroke}" stroke-width="${strokeWidth.toFixed(
+            2,
+          )}" /></g>`;
+        }
+
+        const preset = findDesignElementPreset(el.shapeType);
+        if (preset) {
+          const minDim = Math.max(1, Math.min(el.widthMm, el.heightMm));
+          const scaledStroke = (strokeWidth * 100) / minDim;
+          const detailStroke = Math.max(3.5, scaledStroke * 1.4);
+          const scaleX = el.widthMm / 100;
+          const scaleY = el.heightMm / 100;
+          const pathMarkup = preset.paths
+            .map((p) => {
+              if (p.variant === "detail-stroke") {
+                return `<path d="${p.d}" fill="none" stroke="${
+                  el.shapeType === "check-badge" ? "#FFFFFF" : stroke
+                }" stroke-width="${detailStroke.toFixed(
+                  2,
+                )}" stroke-linecap="round" stroke-linejoin="round" />`;
+              }
+              return `<path d="${p.d}" fill="${fill}" stroke="${resolvedStroke}" stroke-width="${scaledStroke.toFixed(
+                2,
+              )}" stroke-linejoin="round" />`;
+            })
+            .join("");
+
+          return `<g${groupAttrs}><g transform="translate(${offsetX.toFixed(
+            2,
+          )} ${offsetY.toFixed(2)}) scale(${scaleX.toFixed(4)} ${scaleY.toFixed(
+            4,
+          )})">${pathMarkup}</g></g>`;
+        }
       }
 
       if (el.kind === "logo") {
         if (!isSafeImageDataUrl(el.logoDataUrl)) {
           return "";
         }
+        const borderWidth = Math.max(0, Math.min(10, el.borderWidthMm ?? 0));
+        const borderMarkup =
+          borderWidth > 0
+            ? `<rect x="${offsetX.toFixed(2)}" y="${offsetY.toFixed(
+                2,
+              )}" width="${el.widthMm.toFixed(2)}" height="${el.heightMm.toFixed(
+                2,
+              )}" fill="none" stroke="${escapeXml(
+                el.borderColorHex ?? "#0F172A",
+              )}" stroke-width="${borderWidth.toFixed(2)}" />`
+            : "";
+
         return `<g${groupAttrs}><image href="${escapeXml(
           el.logoDataUrl,
         )}" x="${offsetX.toFixed(2)}" y="${offsetY.toFixed(2)}" width="${el.widthMm.toFixed(
           2,
-        )}" height="${el.heightMm.toFixed(2)}" preserveAspectRatio="xMidYMid meet" /></g>`;
+        )}" height="${el.heightMm.toFixed(2)}" preserveAspectRatio="${
+          el.lockAspectRatio === false ? "none" : "xMidYMid meet"
+        }" />${borderMarkup}</g>`;
       }
 
       // Apply CSV variable replacement if row & mapping are supplied
@@ -131,56 +217,113 @@ export function renderDesignToSvg(
         }
       }
 
-      const fitted = fitTextToBox({
-        text: rawText,
-        boxWidthMm: el.widthMm,
-        boxHeightMm: el.heightMm,
-        fontFamily: el.fontFamily,
-        minFontSizePt: el.minFontSizePt,
-        maxFontSizePt: el.maxFontSizePt ?? el.fontSizePt,
-        preferredFontSizePt: el.fontSizePt,
-        shrinkToFit: el.shrinkToFit ?? true,
-        minTrackingEm: el.minTrackingEm,
-        maxTrackingEm: el.maxTrackingEm,
-      });
-
-      const fontSizeMm = fitted.fontSizePt * (25.4 / 72);
-      const lineStepMm = fontSizeMm * 1.18;
-      const totalTextHeight = fitted.lines.length * lineStepMm;
-      const startY =
-        offsetY + (el.heightMm - totalTextHeight) / 2 + fontSizeMm * 0.85;
-
-      const anchor =
-        el.align === "left"
-          ? "start"
-          : el.align === "right"
-            ? "end"
-            : "middle";
-      const anchorX =
-        el.align === "left"
-          ? offsetX + 1
-          : el.align === "right"
-            ? offsetX + el.widthMm - 1
-            : offsetX + el.widthMm / 2;
+      const { fitted, fontSizeMm, lineStepMm, startY, anchor, anchorX } =
+        resolveTextSvgMetrics({
+          element: el,
+          displayText: rawText,
+          offsetX,
+          offsetY,
+        });
 
       const tspans = fitted.lines
-        .map((line, idx) => {
-          const lineY = startY + idx * lineStepMm;
+        .map((line, lineIdx) => {
+          const lineY = startY + lineIdx * lineStepMm;
           return `<tspan x="${anchorX.toFixed(2)}" y="${lineY.toFixed(2)}">${escapeXml(
             line,
           )}</tspan>`;
         })
         .join("");
 
+      const textStrokeW = Math.max(0, Math.min(4, el.textStrokeWidthMm ?? 0));
+      const strokeAttrs =
+        textStrokeW > 0
+          ? ` stroke="${escapeXml(
+              el.textStrokeColorHex ?? "#FFFFFF",
+            )}" stroke-width="${textStrokeW.toFixed(
+              2,
+            )}" stroke-linejoin="round" paint-order="stroke"`
+          : "";
+
       return `<g${groupAttrs}><text font-family="${resolveSvgFontFamily(
         el.fontFamily,
-      )}" font-size="${fontSizeMm.toFixed(2)}" font-weight="${
-        el.fontWeight === "bold" ? "700" : "400"
-      }" letter-spacing="${fitted.letterSpacingEm}em" fill="${escapeXml(
+      )}" font-size="${fontSizeMm.toFixed(2)}" font-weight="${resolveSvgFontWeight(
+        el.fontWeight,
+      )}" letter-spacing="${fitted.letterSpacingEm}em" fill="${escapeXml(
         el.colorHex ?? "#18181B",
-      )}" text-anchor="${anchor}">${tspans}</text></g>`;
+      )}"${strokeAttrs} text-anchor="${anchor}">${tspans}</text></g>`;
     })
     .join("");
+
+  const bgOpacity =
+    typeof bg?.opacity === "number" ? Math.max(0, Math.min(1, bg.opacity)) : 1;
+  const useGradient =
+    bg?.fillType === "gradient" &&
+    Boolean(normalizeHexColor(bg.gradientFromHex ?? "")) &&
+    Boolean(normalizeHexColor(bg.gradientToHex ?? ""));
+
+  let bgFill = escapeXml(doc.backgroundColorHex || "#FFFFFF");
+  if (useGradient && bg) {
+    const gradId = `${scopeId}_bg_grad`;
+    const coords = gradientCoordsForAngle(bg.gradientAngleDeg ?? 135);
+    const fromHex = normalizeHexColor(bg.gradientFromHex ?? "")!;
+    const toHex = normalizeHexColor(bg.gradientToHex ?? "")!;
+    defsParts.push(
+      `<linearGradient id="${gradId}" x1="${coords.x1}" y1="${coords.y1}" x2="${coords.x2}" y2="${coords.y2}"><stop offset="0%" stop-color="${fromHex}"/><stop offset="100%" stop-color="${toHex}"/></linearGradient>`,
+    );
+    bgFill = `url(#${gradId})`;
+  }
+
+  const patternSpec =
+    bg?.pattern && bg.pattern !== "none"
+      ? buildBackgroundPatternMarkup(
+          bg.pattern,
+          bg.patternColorHex ?? "#0F172A",
+          bg.patternOpacity ?? 0.14,
+        )
+      : null;
+
+  if (patternSpec) {
+    const patId = `${scopeId}_bg_pat`;
+    defsParts.push(
+      `<pattern id="${patId}" width="${patternSpec.size}" height="${patternSpec.size}" patternUnits="userSpaceOnUse">${patternSpec.markup}</pattern>`,
+    );
+  }
+
+  const hasSafeBgImage = isSafeImageDataUrl(bg?.imageDataUrl);
+  const needsCompositeBg =
+    bgOpacity < 0.999 || useGradient || hasSafeBgImage || Boolean(patternSpec);
+
+  const backgroundMarkup = (() => {
+    if (!needsCompositeBg) {
+      return `<rect x="0" y="0" width="${totalWidth.toFixed(
+        2,
+      )}" height="${totalHeight.toFixed(2)}" fill="${bgFill}" />`;
+    }
+
+    const imgTag =
+      hasSafeBgImage && bg?.imageDataUrl
+        ? `<image href="${escapeXml(
+            bg.imageDataUrl,
+          )}" x="0" y="0" width="${totalWidth.toFixed(
+            2,
+          )}" height="${totalHeight.toFixed(2)}" preserveAspectRatio="xMidYMid slice" />`
+        : "";
+    const patTag = patternSpec
+      ? `<rect x="0" y="0" width="${totalWidth.toFixed(
+          2,
+        )}" height="${totalHeight.toFixed(2)}" fill="url(#${scopeId}_bg_pat)" />`
+      : "";
+    const groupOpacityAttr =
+      bgOpacity < 0.999 ? ` opacity="${bgOpacity.toFixed(2)}"` : "";
+
+    return `<rect x="0" y="0" width="${totalWidth.toFixed(
+      2,
+    )}" height="${totalHeight.toFixed(2)}" fill="#FFFFFF" /><g${groupOpacityAttr}><rect x="0" y="0" width="${totalWidth.toFixed(
+      2,
+    )}" height="${totalHeight.toFixed(2)}" fill="${bgFill}" />${imgTag}${patTag}</g>`;
+  })();
+
+  const defsMarkup = defsParts.length > 0 ? `<defs>${defsParts.join("")}</defs>` : "";
 
   const uploadBannerMarkup = (() => {
     if (!isUploadMode || !doc.uploadedArtwork) return "";
@@ -192,7 +335,6 @@ export function renderDesignToSvg(
     const centreX = bleed + area.xMm + area.widthMm / 2;
     const centreY = bleed + area.yMm + area.heightMm / 2;
 
-    // Middle-truncate long file names and size text so it always fits the box.
     const rawName = doc.uploadedArtwork.fileName;
     const fileName =
       rawName.length > 26 ? `${rawName.slice(0, 14)}…${rawName.slice(-9)}` : rawName;
@@ -242,9 +384,8 @@ export function renderDesignToSvg(
   )} ${totalHeight.toFixed(2)}" width="${totalWidth.toFixed(
     2,
   )}mm" height="${totalHeight.toFixed(2)}mm">
-    <rect x="0" y="0" width="${totalWidth.toFixed(2)}" height="${totalHeight.toFixed(
-      2,
-    )}" fill="${escapeXml(doc.backgroundColorHex || "#FFFFFF")}" />
+    ${defsMarkup}
+    ${backgroundMarkup}
     ${elementsMarkup}
     ${uploadBannerMarkup}
     ${guidesMarkup}

@@ -29,6 +29,9 @@ function collectReferencedStoragePaths(state: DesignDocumentState): unknown[] {
   const paths: unknown[] = [];
   if (state.uploadedArtwork) paths.push(state.uploadedArtwork.storagePath);
   if (state.csvMerge) paths.push(state.csvMerge.storagePath);
+  if (state.background && state.background.imageStoragePath !== undefined) {
+    paths.push(state.background.imageStoragePath);
+  }
   for (const el of Array.isArray(state.elements) ? state.elements : []) {
     if (el && el.logoStoragePath !== undefined) paths.push(el.logoStoragePath);
   }

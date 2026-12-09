@@ -6,15 +6,18 @@ import {
   AlignCenterHorizontal,
   AlignCenterVertical,
   AlignEndVertical,
+  AlignHorizontalSpaceAround,
   AlignLeft,
   AlignRight,
   AlignStartVertical,
+  AlignVerticalSpaceAround,
   ArrowRight,
-  Bold,
   CheckCircle2,
   Copy,
   Eye,
   EyeOff,
+  FlipHorizontal2,
+  FlipVertical2,
   Link2,
   Link2Off,
   Loader2,
@@ -30,7 +33,10 @@ import {
   resizeElementDimensionsWithAspect,
   shouldMaintainAspectRatio,
   type CanvasAlignment,
+  type DistributionAxis,
 } from "@/lib/domain/designer-geometry";
+import { COLOR_PALETTE_SWATCHES } from "@/lib/domain/designer-elements";
+import { HexColorField } from "@/components/designer/HexColorField";
 import { ProofStatusBadge } from "@/components/ui/StatusBadge";
 import type {
   CanvasElement,
@@ -39,6 +45,7 @@ import type {
   PrintAreaBounds,
   ProductMaterial,
   ProductParameterSchema,
+  TextFontWeight,
 } from "@/types/domain";
 
 export interface ProofItemState {
@@ -57,6 +64,9 @@ interface DesignerPropertiesPanelProps {
   printAreaBounds: PrintAreaBounds;
   onUpdateElement: (id: string, patch: Partial<CanvasElement>) => void;
   onAlignSelected: (alignment: CanvasAlignment) => void;
+  onDistributeSelected: (axis: DistributionAxis) => void;
+  recentColors?: string[];
+  onCommitRecentColor?: (hex: string) => void;
   onDuplicateSelected: () => void;
   onDeleteSelected: () => void;
   onToggleLock: (id: string) => void;
@@ -89,7 +99,131 @@ interface DesignerPropertiesPanelProps {
   busyAction: string | null;
 }
 
-const COLOR_PRESETS = ["#18181B", "#FFFFFF", "#C84B1F", "#2563EB", "#059669", "#D97706"];
+const TEXT_WEIGHT_OPTIONS: Array<{ value: TextFontWeight; label: string }> = [
+  { value: "light", label: "Light" },
+  { value: "normal", label: "Regular" },
+  { value: "medium", label: "Medium" },
+  { value: "bold", label: "Bold" },
+];
+
+function ShadowControls({
+  element,
+  disabled,
+  recentColors,
+  onUpdate,
+  onCommitRecentColor,
+}: {
+  element: CanvasElement;
+  disabled: boolean;
+  recentColors: string[];
+  onUpdate: (patch: Partial<CanvasElement>) => void;
+  onCommitRecentColor?: (hex: string) => void;
+}) {
+  const enabled = Boolean(element.shadowEnabled);
+  return (
+    <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-medium text-slate-700">Drop shadow</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          disabled={disabled}
+          onClick={() =>
+            onUpdate({
+              shadowEnabled: !enabled,
+              shadowColorHex: element.shadowColorHex ?? "#0F172A",
+              shadowOpacity: element.shadowOpacity ?? 0.35,
+              shadowBlurMm: element.shadowBlurMm ?? 0.8,
+              shadowOffsetXMm: element.shadowOffsetXMm ?? 0.9,
+              shadowOffsetYMm: element.shadowOffsetYMm ?? 0.9,
+            })
+          }
+          className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+            enabled
+              ? "border-brand-500 bg-brand-50 text-brand-700"
+              : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          {enabled ? "On" : "Off"}
+        </button>
+      </div>
+
+      {enabled && (
+        <div className="space-y-2 pt-1">
+          <HexColorField
+            label="Shadow color"
+            ariaLabel="Shadow color"
+            disabled={disabled}
+            value={element.shadowColorHex ?? "#0F172A"}
+            presets={[]}
+            recentColors={recentColors}
+            onChange={(hex) => onUpdate({ shadowColorHex: hex })}
+            onCommitRecent={onCommitRecentColor}
+          />
+          <div className="grid grid-cols-3 gap-1.5 text-xs">
+            <label className="block">
+              <span className="text-[10px] text-slate-500">Offset X</span>
+              <MmNumberInput
+                ariaLabel="Shadow offset X (mm)"
+                step={0.2}
+                min={-6}
+                max={6}
+                disabled={disabled}
+                value={element.shadowOffsetXMm ?? 0.9}
+                onCommit={(val) => onUpdate({ shadowOffsetXMm: val })}
+              />
+            </label>
+            <label className="block">
+              <span className="text-[10px] text-slate-500">Offset Y</span>
+              <MmNumberInput
+                ariaLabel="Shadow offset Y (mm)"
+                step={0.2}
+                min={-6}
+                max={6}
+                disabled={disabled}
+                value={element.shadowOffsetYMm ?? 0.9}
+                onCommit={(val) => onUpdate({ shadowOffsetYMm: val })}
+              />
+            </label>
+            <label className="block">
+              <span className="text-[10px] text-slate-500">Blur (mm)</span>
+              <MmNumberInput
+                ariaLabel="Shadow blur (mm)"
+                step={0.2}
+                min={0}
+                max={5}
+                disabled={disabled}
+                value={element.shadowBlurMm ?? 0.8}
+                onCommit={(val) => onUpdate({ shadowBlurMm: val })}
+              />
+            </label>
+          </div>
+          <label className="block">
+            <span className="flex items-center justify-between text-[10px] text-slate-500">
+              <span>Shadow opacity</span>
+              <span className="font-mono font-medium text-slate-800">
+                {Math.round((element.shadowOpacity ?? 0.35) * 100)}%
+              </span>
+            </span>
+            <input
+              type="range"
+              aria-label="Shadow opacity"
+              min={5}
+              max={100}
+              disabled={disabled}
+              value={Math.round((element.shadowOpacity ?? 0.35) * 100)}
+              onChange={(e) =>
+                onUpdate({ shadowOpacity: Number(e.target.value) / 100 })
+              }
+              className="mt-1 w-full accent-brand-500"
+            />
+          </label>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function MmNumberInput({
   value,
@@ -174,6 +308,9 @@ export function DesignerPropertiesPanel({
   printAreaBounds,
   onUpdateElement,
   onAlignSelected,
+  onDistributeSelected,
+  recentColors = [],
+  onCommitRecentColor,
   onDuplicateSelected,
   onDeleteSelected,
   onToggleLock,
@@ -408,6 +545,35 @@ export function DesignerPropertiesPanel({
                     Center H &amp; V in canvas
                   </button>
                 </div>
+
+                <div>
+                  <p className="mb-1.5 text-[11px] font-medium text-slate-500">
+                    Distribute evenly{" "}
+                    <span className="text-[10px] text-slate-400">(3+ unlocked items)</span>
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={selectedElements.filter((el) => !el.locked).length < 3}
+                      onClick={() => onDistributeSelected("horizontal")}
+                      title="Distribute horizontally evenly"
+                      className="inline-flex items-center justify-center gap-1.5 rounded border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <AlignHorizontalSpaceAround className="h-3.5 w-3.5" />
+                      <span>Horizontal</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedElements.filter((el) => !el.locked).length < 3}
+                      onClick={() => onDistributeSelected("vertical")}
+                      title="Distribute vertically evenly"
+                      className="inline-flex items-center justify-center gap-1.5 rounded border border-slate-200 bg-slate-50 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <AlignVerticalSpaceAround className="h-3.5 w-3.5" />
+                      <span>Vertical</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             ) : single ? (
               <div className="space-y-4">
@@ -526,163 +692,285 @@ export function DesignerPropertiesPanel({
                       </label>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-                        <button
-                          type="button"
-                          disabled={Boolean(single.locked)}
-                          onClick={() =>
-                            onUpdateElement(single.id, {
-                              fontWeight:
-                                single.fontWeight === "bold" ? "normal" : "bold",
-                            })
-                          }
-                          aria-pressed={single.fontWeight === "bold"}
-                          title="Bold"
-                          className={`rounded p-1.5 text-xs ${
-                            single.fontWeight === "bold"
-                              ? "bg-white text-slate-900 shadow-xs"
-                              : "text-slate-600"
-                          }`}
-                        >
-                          <Bold className="h-3.5 w-3.5" />
-                        </button>
-                        {(["left", "center", "right"] as const).map((al) => {
-                          const Icon =
-                            al === "left"
-                              ? AlignLeft
-                              : al === "right"
-                                ? AlignRight
-                                : AlignCenterHorizontal;
-                          return (
-                            <button
-                              key={al}
-                              type="button"
-                              disabled={Boolean(single.locked)}
-                              onClick={() => onUpdateElement(single.id, { align: al })}
-                              aria-pressed={(single.align ?? "center") === al}
-                              title={`Align ${al}`}
-                              className={`rounded p-1.5 ${
-                                (single.align ?? "center") === al
-                                  ? "bg-white text-slate-900 shadow-xs"
-                                  : "text-slate-600"
-                              }`}
-                            >
-                              <Icon className="h-3.5 w-3.5" />
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        {COLOR_PRESETS.slice(0, 4).map((hex) => (
+                    <div>
+                      <span className="text-[11px] text-slate-500">Font weight</span>
+                      <div className="mt-1 grid grid-cols-4 gap-1" role="group" aria-label="Font weight">
+                        {TEXT_WEIGHT_OPTIONS.map((w) => (
                           <button
-                            key={hex}
+                            key={w.value}
                             type="button"
                             disabled={Boolean(single.locked)}
-                            onClick={() =>
-                              onUpdateElement(single.id, { colorHex: hex })
-                            }
-                            aria-label={`Text color ${hex}`}
-                            className="h-5 w-5 rounded border border-slate-300"
-                            style={{ backgroundColor: hex }}
-                          />
+                            aria-pressed={(single.fontWeight ?? "normal") === w.value}
+                            onClick={() => onUpdateElement(single.id, { fontWeight: w.value })}
+                            className={`rounded-md border py-1 text-[10px] font-medium transition-colors ${
+                              (single.fontWeight ?? "normal") === w.value
+                                ? "border-brand-500 bg-brand-50 text-brand-700"
+                                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                            }`}
+                          >
+                            {w.label}
+                          </button>
                         ))}
-                        <input
-                          type="color"
-                          aria-label="Custom text color"
-                          disabled={Boolean(single.locked)}
-                          value={single.colorHex ?? "#18181B"}
-                          onChange={(e) =>
-                            onUpdateElement(single.id, { colorHex: e.target.value })
-                          }
-                          className="h-6 w-7 cursor-pointer rounded border border-slate-300"
-                        />
                       </div>
                     </div>
-                  </div>
-                )}
 
-                {/* Shape Controls */}
-                {single.kind === "shape" && (
-                  <div className="space-y-2.5">
                     <div className="grid grid-cols-2 gap-2 text-xs">
-                      {single.shapeType !== "line" && (
-                        <label className="block">
-                          <span className="text-[11px] text-slate-500">Fill color</span>
-                          <div className="mt-1 flex items-center gap-2 rounded-lg border border-slate-300 px-2 py-1">
-                            <input
-                              type="color"
-                              disabled={Boolean(single.locked)}
-                              value={single.fillColorHex ?? "#F1F5F9"}
-                              onChange={(e) =>
-                                onUpdateElement(single.id, {
-                                  fillColorHex: e.target.value,
-                                })
-                              }
-                              className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent"
-                            />
-                            <span className="font-mono text-[10px] text-slate-600">
-                              {single.fillColorHex ?? "#F1F5F9"}
-                            </span>
-                          </div>
-                        </label>
-                      )}
                       <label className="block">
-                        <span className="text-[11px] text-slate-500">Stroke color</span>
-                        <div className="mt-1 flex items-center gap-2 rounded-lg border border-slate-300 px-2 py-1">
-                          <input
-                            type="color"
-                            disabled={Boolean(single.locked)}
-                            value={single.strokeColorHex ?? "#0F172A"}
-                            onChange={(e) =>
-                              onUpdateElement(single.id, {
-                                strokeColorHex: e.target.value,
-                              })
-                            }
-                            className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent"
-                          />
-                          <span className="font-mono text-[10px] text-slate-600">
-                            {single.strokeColorHex ?? "#0F172A"}
-                          </span>
-                        </div>
+                        <span className="text-[11px] text-slate-500">Letter spacing (em)</span>
+                        <MmNumberInput
+                          ariaLabel="Letter spacing (em)"
+                          step={0.01}
+                          min={-0.08}
+                          max={0.35}
+                          disabled={Boolean(single.locked)}
+                          value={single.letterSpacingEm ?? 0}
+                          onCommit={(val) =>
+                            onUpdateElement(single.id, {
+                              letterSpacingEm: Number(Math.max(-0.08, Math.min(0.35, val)).toFixed(2)),
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-[11px] text-slate-500">Line height</span>
+                        <MmNumberInput
+                          ariaLabel="Line height"
+                          step={0.05}
+                          min={0.85}
+                          max={2.4}
+                          disabled={Boolean(single.locked)}
+                          value={single.lineHeight ?? 1.18}
+                          onCommit={(val) =>
+                            onUpdateElement(single.id, {
+                              lineHeight: Number(Math.max(0.85, Math.min(2.4, val)).toFixed(2)),
+                            })
+                          }
+                        />
                       </label>
                     </div>
 
+                    <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                      {(["left", "center", "right"] as const).map((al) => {
+                        const Icon =
+                          al === "left"
+                            ? AlignLeft
+                            : al === "right"
+                              ? AlignRight
+                              : AlignCenterHorizontal;
+                        return (
+                          <button
+                            key={al}
+                            type="button"
+                            disabled={Boolean(single.locked)}
+                            onClick={() => onUpdateElement(single.id, { align: al })}
+                            aria-pressed={(single.align ?? "center") === al}
+                            title={`Align ${al}`}
+                            className={`flex flex-1 items-center justify-center rounded py-1 ${
+                              (single.align ?? "center") === al
+                                ? "bg-white text-slate-900 shadow-xs"
+                                : "text-slate-600"
+                            }`}
+                          >
+                            <Icon className="h-3.5 w-3.5" />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <HexColorField
+                      label="Text color"
+                      ariaLabel="Text color"
+                      disabled={Boolean(single.locked)}
+                      value={single.colorHex ?? "#18181B"}
+                      presets={COLOR_PALETTE_SWATCHES}
+                      recentColors={recentColors}
+                      onChange={(hex) => onUpdateElement(single.id, { colorHex: hex })}
+                      onCommitRecent={onCommitRecentColor}
+                    />
+
+                    {/* Text Outline / Stroke */}
+                    <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-2">
+                      <HexColorField
+                        label="Outline color"
+                        ariaLabel="Text outline color"
+                        disabled={Boolean(single.locked)}
+                        value={single.textStrokeColorHex ?? "#FFFFFF"}
+                        presets={[]}
+                        recentColors={recentColors}
+                        onChange={(hex) =>
+                          onUpdateElement(single.id, { textStrokeColorHex: hex })
+                        }
+                        onCommitRecent={onCommitRecentColor}
+                      />
+                      <label className="block">
+                        <span className="text-[11px] text-slate-500">Outline (mm)</span>
+                        <MmNumberInput
+                          ariaLabel="Text outline thickness (mm)"
+                          step={0.1}
+                          min={0}
+                          max={4}
+                          disabled={Boolean(single.locked)}
+                          value={single.textStrokeWidthMm ?? 0}
+                          onCommit={(val) =>
+                            onUpdateElement(single.id, {
+                              textStrokeWidthMm: Math.max(0, Math.min(4, val)),
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+
+                    <ShadowControls
+                      element={single}
+                      disabled={Boolean(single.locked)}
+                      recentColors={recentColors}
+                      onUpdate={(patch) => onUpdateElement(single.id, patch)}
+                      onCommitRecentColor={onCommitRecentColor}
+                    />
+                  </div>
+                )}
+
+                {/* Logo / Image Border, Flip & Shadow Controls */}
+                {single.kind === "logo" && (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={Boolean(single.locked)}
+                        aria-pressed={Boolean(single.flipX)}
+                        onClick={() =>
+                          onUpdateElement(single.id, { flipX: !single.flipX })
+                        }
+                        className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                          single.flipX
+                            ? "border-brand-500 bg-brand-50 text-brand-700"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <FlipHorizontal2 className="h-3.5 w-3.5" />
+                        <span>Flip H</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(single.locked)}
+                        aria-pressed={Boolean(single.flipY)}
+                        onClick={() =>
+                          onUpdateElement(single.id, { flipY: !single.flipY })
+                        }
+                        className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ${
+                          single.flipY
+                            ? "border-brand-500 bg-brand-50 text-brand-700"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <FlipVertical2 className="h-3.5 w-3.5" />
+                        <span>Flip V</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <HexColorField
+                        label="Border color"
+                        ariaLabel="Logo border color"
+                        disabled={Boolean(single.locked)}
+                        value={single.borderColorHex ?? "#0F172A"}
+                        presets={[]}
+                        recentColors={recentColors}
+                        onChange={(hex) =>
+                          onUpdateElement(single.id, { borderColorHex: hex })
+                        }
+                        onCommitRecent={onCommitRecentColor}
+                      />
+                      <label className="block">
+                        <span className="text-[11px] text-slate-500">Border (mm)</span>
+                        <MmNumberInput
+                          ariaLabel="Logo border thickness (mm)"
+                          step={0.2}
+                          min={0}
+                          max={10}
+                          disabled={Boolean(single.locked)}
+                          value={single.borderWidthMm ?? 0}
+                          onCommit={(val) =>
+                            onUpdateElement(single.id, {
+                              borderWidthMm: Math.max(0, Math.min(10, val)),
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+
+                    <ShadowControls
+                      element={single}
+                      disabled={Boolean(single.locked)}
+                      recentColors={recentColors}
+                      onUpdate={(patch) => onUpdateElement(single.id, patch)}
+                      onCommitRecentColor={onCommitRecentColor}
+                    />
+                  </div>
+                )}
+
+                {/* Shape & Design Element Controls */}
+                {single.kind === "shape" && (
+                  <div className="space-y-2.5">
+                    {single.shapeType !== "line" && (
+                      <HexColorField
+                        label="Fill color"
+                        ariaLabel="Shape fill color"
+                        disabled={Boolean(single.locked)}
+                        value={single.fillColorHex ?? "#F1F5F9"}
+                        presets={COLOR_PALETTE_SWATCHES}
+                        recentColors={recentColors}
+                        onChange={(hex) =>
+                          onUpdateElement(single.id, { fillColorHex: hex })
+                        }
+                        onCommitRecent={onCommitRecentColor}
+                      />
+                    )}
+                    <HexColorField
+                      label="Border color"
+                      ariaLabel="Shape border color"
+                      disabled={Boolean(single.locked)}
+                      value={single.strokeColorHex ?? "#0F172A"}
+                      presets={COLOR_PALETTE_SWATCHES}
+                      recentColors={recentColors}
+                      onChange={(hex) =>
+                        onUpdateElement(single.id, { strokeColorHex: hex })
+                      }
+                      onCommitRecent={onCommitRecentColor}
+                    />
+
                     <div className="grid grid-cols-2 gap-2 text-xs">
                       <label className="block">
-                        <span className="text-[11px] text-slate-500">Stroke (mm)</span>
-                        <input
-                          type="number"
+                        <span className="text-[11px] text-slate-500">Border (mm)</span>
+                        <MmNumberInput
+                          ariaLabel="Shape border thickness (mm)"
                           step={0.2}
-                          min={0.1}
+                          min={0}
                           max={10}
                           disabled={Boolean(single.locked)}
                           value={single.strokeWidthMm ?? 0.6}
-                          onChange={(e) =>
+                          onCommit={(val) =>
                             onUpdateElement(single.id, {
-                              strokeWidthMm: Number(e.target.value),
+                              strokeWidthMm: Math.max(0, Math.min(10, val)),
                             })
                           }
-                          className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs outline-none focus:border-brand-500"
                         />
                       </label>
                       {(single.shapeType === "rect" || !single.shapeType) && (
                         <label className="block">
-                          <span className="text-[11px] text-slate-500">Radius (mm)</span>
-                          <input
-                            type="number"
+                          <span className="text-[11px] text-slate-500">Corners (mm)</span>
+                          <MmNumberInput
+                            ariaLabel="Shape corner radius (mm)"
                             step={0.5}
                             min={0}
                             max={25}
                             disabled={Boolean(single.locked)}
                             value={single.cornerRadiusMm ?? 0}
-                            onChange={(e) =>
+                            onCommit={(val) =>
                               onUpdateElement(single.id, {
-                                cornerRadiusMm: Number(e.target.value),
+                                cornerRadiusMm: Math.max(0, Math.min(25, val)),
                               })
                             }
-                            className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs outline-none focus:border-brand-500"
                           />
                         </label>
                       )}

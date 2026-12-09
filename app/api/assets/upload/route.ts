@@ -128,10 +128,15 @@ export async function POST(request: Request) {
       });
     }
 
-    if (kind === "logo") {
+    if (kind === "logo" || kind === "background_image") {
+      const isBg = kind === "background_image";
       if (!ALLOWED_LOGO_EXTS.has(ext)) {
         return NextResponse.json(
-          { error: "Logos must be PNG, JPG, JPEG, SVG, or WebP." },
+          {
+            error: isBg
+              ? "Background images must be PNG, JPG, JPEG, SVG, or WebP."
+              : "Logos must be PNG, JPG, JPEG, SVG, or WebP.",
+          },
           { status: 400 },
         );
       }
@@ -145,14 +150,17 @@ export async function POST(request: Request) {
               ? "image/webp"
               : "image/jpeg";
 
-      const storagePath = `${session.userId}/logos/${Date.now()}_${safeName}`;
+      const folder = isBg ? "backgrounds" : "logos";
+      const storagePath = `${session.userId}/${folder}/${Date.now()}_${safeName}`;
       const { error: uploadErr } = await admin.storage
         .from("design-uploads")
         .upload(storagePath, buffer, { contentType: mime, upsert: true });
 
       if (uploadErr) {
         return NextResponse.json(
-          { error: `Logo upload failed: ${uploadErr.message}` },
+          {
+            error: `${isBg ? "Background" : "Logo"} upload failed: ${uploadErr.message}`,
+          },
           { status: 500 },
         );
       }
@@ -188,12 +196,13 @@ export async function POST(request: Request) {
           : 1;
 
       // Generate lightweight preview thumbnail so design JSON never bloats past serverless body limits
+      const thumbMaxDim = isBg ? 720 : 420;
       let previewDataUrl: string;
       if (ext === "svg" && buffer.byteLength <= 200 * 1024) {
         previewDataUrl = `data:image/svg+xml;base64,${buffer.toString("base64")}`;
       } else {
         const thumbBuf = await sharp(buffer)
-          .resize(420, 420, { fit: "inside", withoutEnlargement: true })
+          .resize(thumbMaxDim, thumbMaxDim, { fit: "inside", withoutEnlargement: true })
           .png({ compressionLevel: 8 })
           .toBuffer();
         previewDataUrl = `data:image/png;base64,${thumbBuf.toString("base64")}`;

@@ -15,7 +15,15 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { clampElementToPrintArea, fitTextToBox } from "@/lib/domain/fitting";
+import { clampElementToPrintArea, resolveTextSvgMetrics } from "@/lib/domain/fitting";
+import {
+  buildDeterministicSvgScopeId,
+  findDesignElementPreset,
+  gradientCoordsForAngle,
+  normalizeHexColor,
+  resolveSvgFontWeight,
+} from "@/lib/domain/designer-elements";
+import { isSafeImageDataUrl } from "@/lib/security/svg-safety";
 import {
   clientPointToCanvasMm,
   computeAngleDegFromCenter,
@@ -25,7 +33,7 @@ import {
   type ResizeHandle,
   type SnapGuide,
 } from "@/lib/domain/designer-geometry";
-import type { CanvasElement, PrintAreaBounds } from "@/types/domain";
+import type { BackgroundSettings, CanvasElement, PrintAreaBounds } from "@/types/domain";
 
 interface DesignerCanvasProps {
   widthMm: number;
@@ -33,6 +41,7 @@ interface DesignerCanvasProps {
   bleedMm: number;
   printAreaBounds: PrintAreaBounds;
   backgroundColorHex: string;
+  background?: BackgroundSettings;
   mode: "designer" | "upload";
   uploadedArtwork?: {
     fileName: string;
@@ -120,6 +129,7 @@ export function DesignerCanvas({
   bleedMm,
   printAreaBounds,
   backgroundColorHex,
+  background,
   mode,
   uploadedArtwork,
   elements,
@@ -696,32 +706,142 @@ export function DesignerCanvas({
                   onPointerUp={finishInteraction}
                   onPointerCancel={finishInteraction}
                   className="h-full w-full touch-none select-none overflow-visible rounded-[1px]"
-                  style={{ backgroundColor: backgroundColorHex }}
+                  style={{ backgroundColor: "#FFFFFF" }}
                 >
-                  <defs>
-                    <pattern
-                      id="dh-mm-grid"
-                      width={5}
-                      height={5}
-                      patternUnits="userSpaceOnUse"
-                    >
-                      <path
-                        d="M 5 0 L 0 0 0 5"
-                        fill="none"
-                        stroke="rgba(15,23,42,0.09)"
-                        strokeWidth={strokeUnitMm * 0.7}
-                      />
-                    </pattern>
-                  </defs>
+                  {(() => {
+                    const scopeId = buildDeterministicSvgScopeId(
+                      `canvas:${widthMm}x${heightMm}:${background?.fillType ?? "solid"}:${background?.pattern ?? "none"}`,
+                    );
+                    const bgOpacity =
+                      typeof background?.opacity === "number"
+                        ? Math.max(0, Math.min(1, background.opacity))
+                        : 1;
+                    const useGradient =
+                      background?.fillType === "gradient" &&
+                      Boolean(normalizeHexColor(background.gradientFromHex ?? "")) &&
+                      Boolean(normalizeHexColor(background.gradientToHex ?? ""));
+                    const gradId = `${scopeId}_bg_grad`;
+                    const patId = `${scopeId}_bg_pat`;
+                    const gradCoords = gradientCoordsForAngle(background?.gradientAngleDeg ?? 135);
+                    const patColor = normalizeHexColor(background?.patternColorHex ?? "#0F172A") ?? "#0F172A";
+                    const patOpacity = Math.max(0.02, Math.min(0.8, background?.patternOpacity ?? 0.14));
+                    const activePattern = background?.pattern && background.pattern !== "none" ? background.pattern : null;
+                    const bgFill = useGradient ? `url(#${gradId})` : (backgroundColorHex || "#FFFFFF");
+                    const hasBgImg = isSafeImageDataUrl(background?.imageDataUrl);
 
-                  <rect
-                    data-bg="1"
-                    x={0}
-                    y={0}
-                    width={widthMm}
-                    height={heightMm}
-                    fill={backgroundColorHex}
-                  />
+                    return (
+                      <>
+                        <defs>
+                          <pattern
+                            id="dh-mm-grid"
+                            width={5}
+                            height={5}
+                            patternUnits="userSpaceOnUse"
+                          >
+                            <path
+                              d="M 5 0 L 0 0 0 5"
+                              fill="none"
+                              stroke="rgba(15,23,42,0.09)"
+                              strokeWidth={strokeUnitMm * 0.7}
+                            />
+                          </pattern>
+
+                          {useGradient && (
+                            <linearGradient
+                              id={gradId}
+                              x1={gradCoords.x1}
+                              y1={gradCoords.y1}
+                              x2={gradCoords.x2}
+                              y2={gradCoords.y2}
+                            >
+                              <stop offset="0%" stopColor={normalizeHexColor(background?.gradientFromHex ?? "") ?? "#FFE4D6"} />
+                              <stop offset="100%" stopColor={normalizeHexColor(background?.gradientToHex ?? "") ?? "#FFF7ED"} />
+                            </linearGradient>
+                          )}
+
+                          {activePattern === "dots" && (
+                            <pattern id={patId} width={12} height={12} patternUnits="userSpaceOnUse">
+                              <circle cx={3} cy={3} r={0.9} fill={patColor} fillOpacity={patOpacity} />
+                              <circle cx={9} cy={9} r={0.9} fill={patColor} fillOpacity={patOpacity} />
+                            </pattern>
+                          )}
+                          {activePattern === "grid" && (
+                            <pattern id={patId} width={10} height={10} patternUnits="userSpaceOnUse">
+                              <path d="M 10 0 L 0 0 0 10" fill="none" stroke={patColor} strokeOpacity={patOpacity} strokeWidth={0.3} />
+                            </pattern>
+                          )}
+                          {activePattern === "stripes" && (
+                            <pattern id={patId} width={10} height={10} patternUnits="userSpaceOnUse">
+                              <path d="M -2 2 L 2 -2 M 0 10 L 10 0 M 8 12 L 12 8" stroke={patColor} strokeOpacity={patOpacity} strokeWidth={0.65} />
+                            </pattern>
+                          )}
+                          {activePattern === "confetti" && (
+                            <pattern id={patId} width={18} height={18} patternUnits="userSpaceOnUse">
+                              <rect x={3} y={3} width={2} height={0.9} rx={0.4} transform="rotate(28 4 3.5)" fill={patColor} fillOpacity={patOpacity} />
+                              <circle cx={13} cy={6} r={0.8} fill={patColor} fillOpacity={patOpacity} />
+                              <rect x={9} y={13} width={2.2} height={0.9} rx={0.4} transform="rotate(-32 10 13.5)" fill={patColor} fillOpacity={patOpacity} />
+                            </pattern>
+                          )}
+                          {activePattern === "hearts" && (
+                            <pattern id={patId} width={16} height={16} patternUnits="userSpaceOnUse">
+                              <path
+                                d="M8 10.6 C8 10.6 5.2 8.7 5.2 6.8 C5.2 5.8 6 5.1 6.9 5.1 C7.5 5.1 7.8 5.5 8 5.8 C8.2 5.5 8.5 5.1 9.1 5.1 C10 5.1 10.8 5.8 10.8 6.8 C10.8 8.7 8 10.6 8 10.6 Z"
+                                fill={patColor}
+                                fillOpacity={patOpacity}
+                              />
+                            </pattern>
+                          )}
+
+                          {elements.map((el) =>
+                            el.shadowEnabled ? (
+                              <filter
+                                key={`filter-${el.id}`}
+                                id={`${scopeId}_sh_${el.id}`}
+                                x="-40%"
+                                y="-40%"
+                                width="180%"
+                                height="180%"
+                              >
+                                <feDropShadow
+                                  dx={Math.max(-6, Math.min(6, el.shadowOffsetXMm ?? 0.9))}
+                                  dy={Math.max(-6, Math.min(6, el.shadowOffsetYMm ?? 0.9))}
+                                  stdDeviation={Math.max(0, Math.min(5, el.shadowBlurMm ?? 0.8))}
+                                  floodColor={normalizeHexColor(el.shadowColorHex ?? "#0F172A") ?? "#0F172A"}
+                                  floodOpacity={Math.max(0.05, Math.min(1, el.shadowOpacity ?? 0.35))}
+                                />
+                              </filter>
+                            ) : null,
+                          )}
+                        </defs>
+
+                        <rect data-bg="1" x={0} y={0} width={widthMm} height={heightMm} fill="#FFFFFF" />
+                        <g opacity={bgOpacity}>
+                          <rect data-bg="1" x={0} y={0} width={widthMm} height={heightMm} fill={bgFill} />
+                          {hasBgImg && background?.imageDataUrl && (
+                            <image
+                              href={background.imageDataUrl}
+                              x={0}
+                              y={0}
+                              width={widthMm}
+                              height={heightMm}
+                              preserveAspectRatio="xMidYMid slice"
+                              pointerEvents="none"
+                            />
+                          )}
+                          {activePattern && (
+                            <rect
+                              data-bg="1"
+                              x={0}
+                              y={0}
+                              width={widthMm}
+                              height={heightMm}
+                              fill={`url(#${patId})`}
+                            />
+                          )}
+                        </g>
+                      </>
+                    );
+                  })()}
 
                   {showGrid && (
                     <rect
@@ -788,41 +908,29 @@ export function DesignerCanvas({
                             displayText;
                         }
 
-                        const fitted =
+                        const metrics =
                           el.kind === "text"
-                            ? fitTextToBox({
-                                text: displayText,
-                                boxWidthMm: el.widthMm,
-                                boxHeightMm: el.heightMm,
-                                fontFamily: el.fontFamily,
-                                minFontSizePt: el.minFontSizePt,
-                                maxFontSizePt: el.maxFontSizePt ?? el.fontSizePt,
-                                preferredFontSizePt: el.fontSizePt,
-                                shrinkToFit: el.shrinkToFit ?? true,
-                                minTrackingEm: el.minTrackingEm,
-                                maxTrackingEm: el.maxTrackingEm,
+                            ? resolveTextSvgMetrics({
+                                element: el,
+                                displayText,
                               })
                             : null;
 
-                        const fontSizeMm = fitted
-                          ? fitted.fontSizePt * (25.4 / 72)
-                          : 4;
-                        const lineStepMm = fontSizeMm * 1.18;
-                        const totalH = (fitted?.lines.length ?? 1) * lineStepMm;
-                        const startY =
-                          el.yMm + (el.heightMm - totalH) / 2 + fontSizeMm * 0.85;
-                        const anchor =
-                          el.align === "left"
-                            ? "start"
-                            : el.align === "right"
-                              ? "end"
-                              : "middle";
-                        const anchorX =
-                          el.align === "left"
-                            ? el.xMm + 1
-                            : el.align === "right"
-                              ? el.xMm + el.widthMm - 1
-                              : el.xMm + el.widthMm / 2;
+                        const fitted = metrics?.fitted ?? null;
+                        const fontSizeMm = metrics?.fontSizeMm ?? 4;
+                        const lineStepMm = metrics?.lineStepMm ?? 4.72;
+                        const startY = metrics?.startY ?? el.yMm;
+                        const anchor = metrics?.anchor ?? "middle";
+                        const anchorX = metrics?.anchorX ?? el.xMm + el.widthMm / 2;
+                        const shadowFilterId = el.shadowEnabled
+                          ? `${buildDeterministicSvgScopeId(
+                              `canvas:${widthMm}x${heightMm}:${background?.fillType ?? "solid"}:${background?.pattern ?? "none"}`,
+                            )}_sh_${el.id}`
+                          : undefined;
+                        const flipTransform =
+                          el.kind === "logo" && (el.flipX || el.flipY)
+                            ? `translate(${cx} ${cy}) scale(${el.flipX ? -1 : 1} ${el.flipY ? -1 : 1}) translate(${-cx} ${-cy})`
+                            : undefined;
 
                         return (
                           <g
@@ -906,7 +1014,10 @@ export function DesignerCanvas({
                               }
                             />
 
-                            <g opacity={opacity}>
+                            <g
+                              opacity={opacity}
+                              filter={shadowFilterId ? `url(#${shadowFilterId})` : undefined}
+                            >
                             {el.kind === "shape" && el.shapeType === "line" && (
                               <line
                                 x1={el.xMm}
@@ -914,7 +1025,7 @@ export function DesignerCanvas({
                                 x2={el.xMm + el.widthMm}
                                 y2={el.yMm + el.heightMm / 2}
                                 stroke={el.strokeColorHex ?? "#0F172A"}
-                                strokeWidth={el.strokeWidthMm ?? 0.8}
+                                strokeWidth={Math.max(0.2, Math.min(10, el.strokeWidthMm ?? 0.8))}
                                 strokeLinecap="round"
                               />
                             )}
@@ -926,8 +1037,8 @@ export function DesignerCanvas({
                                 rx={el.widthMm / 2}
                                 ry={el.heightMm / 2}
                                 fill={el.fillColorHex ?? "#F1F5F9"}
-                                stroke={el.strokeColorHex ?? "#0F172A"}
-                                strokeWidth={el.strokeWidthMm ?? 0.6}
+                                stroke={(el.strokeWidthMm ?? 0.6) > 0 ? (el.strokeColorHex ?? "#0F172A") : "none"}
+                                strokeWidth={Math.max(0, Math.min(10, el.strokeWidthMm ?? 0.6))}
                               />
                             )}
 
@@ -940,25 +1051,85 @@ export function DesignerCanvas({
                                   height={el.heightMm}
                                   rx={el.cornerRadiusMm ?? 0}
                                   fill={el.fillColorHex ?? "#F1F5F9"}
-                                  stroke={el.strokeColorHex ?? "#0F172A"}
-                                  strokeWidth={el.strokeWidthMm ?? 0.6}
+                                  stroke={(el.strokeWidthMm ?? 0.6) > 0 ? (el.strokeColorHex ?? "#0F172A") : "none"}
+                                  strokeWidth={Math.max(0, Math.min(10, el.strokeWidthMm ?? 0.6))}
                                 />
                               )}
 
+                            {el.kind === "shape" &&
+                              el.shapeType &&
+                              el.shapeType !== "rect" &&
+                              el.shapeType !== "circle" &&
+                              el.shapeType !== "line" &&
+                              (() => {
+                                const preset = findDesignElementPreset(el.shapeType);
+                                if (!preset) return null;
+                                const sw = Math.max(0, Math.min(10, el.strokeWidthMm ?? 0.6));
+                                const minDim = Math.max(1, Math.min(el.widthMm, el.heightMm));
+                                const scaledSw = (sw * 100) / minDim;
+                                const detailSw = Math.max(3.5, scaledSw * 1.4);
+                                return (
+                                  <g
+                                    transform={`translate(${el.xMm} ${el.yMm}) scale(${el.widthMm / 100} ${el.heightMm / 100})`}
+                                  >
+                                    {preset.paths.map((p, pIdx) =>
+                                      p.variant === "detail-stroke" ? (
+                                        <path
+                                          key={pIdx}
+                                          d={p.d}
+                                          fill="none"
+                                          stroke={
+                                            el.shapeType === "check-badge"
+                                              ? "#FFFFFF"
+                                              : (el.strokeColorHex ?? "#0F172A")
+                                          }
+                                          strokeWidth={detailSw}
+                                          strokeLinecap="round"
+                                          strokeLinejoin="round"
+                                        />
+                                      ) : (
+                                        <path
+                                          key={pIdx}
+                                          d={p.d}
+                                          fill={el.fillColorHex ?? preset.defaultFill}
+                                          stroke={sw > 0 ? (el.strokeColorHex ?? "#0F172A") : "none"}
+                                          strokeWidth={scaledSw}
+                                          strokeLinejoin="round"
+                                        />
+                                      ),
+                                    )}
+                                  </g>
+                                );
+                              })()}
+
                             {el.kind === "logo" && el.logoDataUrl && (
-                              <image
-                                href={el.logoDataUrl}
-                                x={el.xMm}
-                                y={el.yMm}
-                                width={el.widthMm}
-                                height={el.heightMm}
-                                preserveAspectRatio={
-                                  shouldMaintainAspectRatio(el)
-                                    ? "xMidYMid meet"
-                                    : "none"
-                                }
-                                pointerEvents="none"
-                              />
+                              <g transform={flipTransform}>
+                                <image
+                                  href={el.logoDataUrl}
+                                  x={el.xMm}
+                                  y={el.yMm}
+                                  width={el.widthMm}
+                                  height={el.heightMm}
+                                  preserveAspectRatio={
+                                    shouldMaintainAspectRatio(el)
+                                      ? "xMidYMid meet"
+                                      : "none"
+                                  }
+                                  pointerEvents="none"
+                                />
+                                {(el.borderWidthMm ?? 0) > 0 && (
+                                  <rect
+                                    x={el.xMm}
+                                    y={el.yMm}
+                                    width={el.widthMm}
+                                    height={el.heightMm}
+                                    fill="none"
+                                    stroke={el.borderColorHex ?? "#0F172A"}
+                                    strokeWidth={Math.max(0, Math.min(10, el.borderWidthMm ?? 0))}
+                                    pointerEvents="none"
+                                  />
+                                )}
+                              </g>
                             )}
 
                             {el.kind === "text" &&
@@ -966,7 +1137,7 @@ export function DesignerCanvas({
                               editingTextId !== el.id && (
                                 <text
                                   fontSize={fontSizeMm}
-                                  fontWeight={el.fontWeight === "bold" ? 700 : 400}
+                                  fontWeight={Number(resolveSvgFontWeight(el.fontWeight))}
                                   fontFamily={
                                     el.fontFamily === "mono"
                                       ? "monospace"
@@ -974,6 +1145,18 @@ export function DesignerCanvas({
                                   }
                                   letterSpacing={`${fitted.letterSpacingEm}em`}
                                   fill={el.colorHex ?? "#18181B"}
+                                  stroke={
+                                    (el.textStrokeWidthMm ?? 0) > 0
+                                      ? (el.textStrokeColorHex ?? "#FFFFFF")
+                                      : undefined
+                                  }
+                                  strokeWidth={
+                                    (el.textStrokeWidthMm ?? 0) > 0
+                                      ? Math.max(0, Math.min(4, el.textStrokeWidthMm ?? 0))
+                                      : undefined
+                                  }
+                                  strokeLinejoin="round"
+                                  paintOrder="stroke"
                                   textAnchor={anchor}
                                 >
                                   {fitted.lines.map((line, idx) => (

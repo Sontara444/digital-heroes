@@ -3,21 +3,32 @@
 import { useState, type ChangeEvent } from "react";
 import {
   CheckCircle2,
-  Circle,
   FileSpreadsheet,
   FileUp,
   ImagePlus,
   Layers,
   LayoutTemplate,
   Loader2,
-  Minus,
   Palette,
   Shapes,
-  Square,
+  Trash2,
   Type,
 } from "lucide-react";
 import { DesignerLayersPanel } from "@/components/designer/DesignerLayersPanel";
-import type { CanvasElement, ProductTemplate } from "@/types/domain";
+import { HexColorField } from "@/components/designer/HexColorField";
+import {
+  BACKGROUND_PATTERNS,
+  COLOR_PALETTE_SWATCHES,
+  DESIGN_ELEMENT_PRESETS,
+  PASTEL_GRADIENT_PRESETS,
+  gradientCoordsForAngle,
+} from "@/lib/domain/designer-elements";
+import type {
+  BackgroundSettings,
+  CanvasElement,
+  ProductTemplate,
+  ShapeElementType,
+} from "@/types/domain";
 
 export type LeftSidebarSection =
   | "text"
@@ -46,7 +57,7 @@ export interface TextPresetPayload {
 
 export interface ShapePresetPayload {
   kind: "shape";
-  shapeType: "rect" | "circle" | "line";
+  shapeType: ShapeElementType;
   label: string;
 }
 
@@ -77,19 +88,6 @@ const TEXT_PRESETS: TextPresetPayload[] = [
   },
 ];
 
-const BACKGROUND_SWATCHES = [
-  "#FFFFFF",
-  "#FAF9F5",
-  "#F1F5F9",
-  "#E2E8F0",
-  "#0F172A",
-  "#18181B",
-  "#C84B1F",
-  "#2563EB",
-  "#059669",
-  "#D97706",
-];
-
 interface DesignerLeftSidebarProps {
   activeSection: LeftSidebarSection;
   onChangeSection: (section: LeftSidebarSection) => void;
@@ -98,9 +96,15 @@ interface DesignerLeftSidebarProps {
   templates: ProductTemplate[];
   supportsCsv: boolean;
   backgroundColorHex: string;
+  background?: BackgroundSettings;
+  recentColors?: string[];
   onChangeBackground: (hex: string) => void;
+  onChangeBackgroundSettings: (patch: Partial<BackgroundSettings>) => void;
+  onCommitRecentColor?: (hex: string) => void;
+  onBackgroundImageUpload: (e: ChangeEvent<HTMLInputElement>) => void;
+  onClearBackgroundImage: () => void;
   onAddTextPreset: (preset: TextPresetPayload) => void;
-  onAddShapePreset: (shapeType: "rect" | "circle" | "line") => void;
+  onAddShapePreset: (shapeType: ShapeElementType) => void;
   onApplyTemplate: (template: ProductTemplate) => void;
   uploadedLogos: UploadedLogoAsset[];
   onPlaceLogo: (
@@ -142,7 +146,7 @@ const RAIL_ITEMS: Array<{
 }> = [
   { id: "text", label: "Text", icon: Type },
   { id: "uploads", label: "Uploads", icon: ImagePlus },
-  { id: "shapes", label: "Shapes", icon: Shapes },
+  { id: "shapes", label: "Elements", icon: Shapes },
   { id: "background", label: "Canvas", icon: Palette },
   { id: "templates", label: "Templates", icon: LayoutTemplate },
   { id: "layers", label: "Layers", icon: Layers },
@@ -157,7 +161,13 @@ export function DesignerLeftSidebar({
   templates,
   supportsCsv,
   backgroundColorHex,
+  background,
+  recentColors = [],
   onChangeBackground,
+  onChangeBackgroundSettings,
+  onCommitRecentColor,
+  onBackgroundImageUpload,
+  onClearBackgroundImage,
   onAddTextPreset,
   onAddShapePreset,
   onApplyTemplate,
@@ -419,89 +429,390 @@ export function DesignerLeftSidebar({
         )}
 
         {activeSection === "shapes" && (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <div>
-              <h2 className="text-xs font-semibold text-slate-900">Shapes &amp; dividers</h2>
+              <h2 className="text-xs font-semibold text-slate-900">Design elements</h2>
               <p className="mt-0.5 text-[11px] text-slate-500">
-                Click or drag shapes onto the print zone. Vector SVG crispness is preserved at export DPI.
+                Click or drag shapes, icons, badges, and stickers onto your canvas.
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  { shapeType: "rect", label: "Rectangle", icon: Square },
-                  { shapeType: "circle", label: "Circle", icon: Circle },
-                  { shapeType: "line", label: "Line", icon: Minus },
-                ] as const
-              ).map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.shapeType}
-                    type="button"
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(
-                        "application/x-dh-element",
-                        JSON.stringify({ kind: "shape", shapeType: item.shapeType }),
-                      );
-                      e.dataTransfer.effectAllowed = "copy";
-                    }}
-                    onClick={() => onAddShapePreset(item.shapeType)}
-                    className="flex cursor-grab flex-col items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs font-medium text-slate-800 transition-colors hover:border-brand-300 hover:bg-brand-50/30 active:cursor-grabbing"
-                  >
-                    <Icon className="h-5 w-5 text-slate-700" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+
+            {(
+              [
+                { category: "shape", title: "Shapes" },
+                { category: "icon", title: "Icons" },
+                { category: "badge", title: "Badges & Stickers" },
+              ] as const
+            ).map((group) => {
+              const items = DESIGN_ELEMENT_PRESETS.filter(
+                (item) => item.category === group.category,
+              );
+              return (
+                <div key={group.category} className="space-y-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    {group.title}
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {items.map((item) => (
+                      <button
+                        key={item.shapeType}
+                        type="button"
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData(
+                            "application/x-dh-element",
+                            JSON.stringify({ kind: "shape", shapeType: item.shapeType }),
+                          );
+                          e.dataTransfer.effectAllowed = "copy";
+                        }}
+                        onClick={() => onAddShapePreset(item.shapeType)}
+                        className="flex cursor-grab flex-col items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50/70 px-1.5 py-2 text-[10px] font-medium text-slate-800 transition-colors hover:border-brand-300 hover:bg-brand-50/30 active:cursor-grabbing"
+                      >
+                        <svg viewBox="0 0 100 100" className="h-6 w-6">
+                          {item.paths.map((p, idx) =>
+                            p.variant === "detail-stroke" ? (
+                              <path
+                                key={idx}
+                                d={p.d}
+                                fill="none"
+                                stroke={
+                                  item.shapeType === "check-badge"
+                                    ? "#FFFFFF"
+                                    : item.defaultStroke
+                                }
+                                strokeWidth={6}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            ) : (
+                              <path
+                                key={idx}
+                                d={p.d}
+                                fill={item.defaultFill}
+                                stroke={
+                                  item.defaultStrokeWidthMm > 0
+                                    ? item.defaultStroke
+                                    : "none"
+                                }
+                                strokeWidth={item.defaultStrokeWidthMm > 0 ? 4 : 0}
+                                strokeLinejoin="round"
+                              />
+                            ),
+                          )}
+                        </svg>
+                        <span className="truncate w-full text-center">{item.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
         {activeSection === "background" && (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <div>
-              <h2 className="text-xs font-semibold text-slate-900">Background fill</h2>
+              <h2 className="text-xs font-semibold text-slate-900">Background styling</h2>
               <p className="mt-0.5 text-[11px] text-slate-500">
-                Extends cleanly into full bleed on press outputs.
+                Extends cleanly into full bleed on proofs and press outputs.
               </p>
             </div>
-            <div className="grid grid-cols-5 gap-2">
-              {BACKGROUND_SWATCHES.map((hex) => {
-                const active = backgroundColorHex.toUpperCase() === hex;
-                return (
-                  <button
-                    key={hex}
-                    type="button"
-                    onClick={() => onChangeBackground(hex)}
-                    aria-label={`Set background ${hex}`}
-                    title={hex}
-                    className={`h-8 w-full rounded-lg border transition-transform hover:scale-105 ${
-                      active
-                        ? "border-brand-500 ring-2 ring-brand-500/30"
-                        : "border-slate-300"
-                    }`}
-                    style={{ backgroundColor: hex }}
-                  />
-                );
-              })}
+
+            {/* Solid vs Gradient toggle */}
+            <div className="grid grid-cols-2 rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-medium">
+              <button
+                type="button"
+                aria-pressed={(background?.fillType ?? "solid") === "solid"}
+                onClick={() => onChangeBackgroundSettings({ fillType: "solid" })}
+                className={`rounded-md py-1 transition-colors ${
+                  (background?.fillType ?? "solid") === "solid"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Solid color
+              </button>
+              <button
+                type="button"
+                aria-pressed={background?.fillType === "gradient"}
+                onClick={() =>
+                  onChangeBackgroundSettings({
+                    fillType: "gradient",
+                    gradientFromHex:
+                      background?.gradientFromHex ??
+                      PASTEL_GRADIENT_PRESETS[0].fromHex,
+                    gradientToHex:
+                      background?.gradientToHex ?? PASTEL_GRADIENT_PRESETS[0].toHex,
+                    gradientAngleDeg: background?.gradientAngleDeg ?? 135,
+                  })
+                }
+                className={`rounded-md py-1 transition-colors ${
+                  background?.fillType === "gradient"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Pastel gradient
+              </button>
             </div>
-            <label className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-              <span>Custom hex color</span>
-              <span className="flex items-center gap-2">
-                <span className="font-mono text-[11px] text-slate-500">
-                  {backgroundColorHex.toUpperCase()}
-                </span>
-                <input
-                  type="color"
-                  aria-label="Background color"
+
+            {(background?.fillType ?? "solid") === "solid" ? (
+              <div className="space-y-2.5">
+                <HexColorField
+                  label="Solid HEX & color picker"
+                  ariaLabel="Canvas background"
                   value={backgroundColorHex}
-                  onChange={(e) => onChangeBackground(e.target.value)}
-                  className="h-6 w-8 cursor-pointer rounded border border-slate-300 bg-white"
+                  presets={COLOR_PALETTE_SWATCHES}
+                  recentColors={recentColors}
+                  onChange={onChangeBackground}
+                  onCommitRecent={onCommitRecentColor}
                 />
+                <div className="grid grid-cols-6 gap-1.5">
+                  {COLOR_PALETTE_SWATCHES.slice(6).map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => {
+                        onChangeBackground(hex);
+                        onCommitRecentColor?.(hex);
+                      }}
+                      aria-label={`Set background ${hex}`}
+                      className={`h-6 w-full rounded border transition-transform hover:scale-105 ${
+                        backgroundColorHex.toUpperCase() === hex
+                          ? "border-brand-500 ring-1 ring-brand-500"
+                          : "border-slate-300"
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <p className="text-[11px] font-medium text-slate-500">Pastel presets</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {PASTEL_GRADIENT_PRESETS.map((preset) => {
+                    const active =
+                      background?.gradientFromHex === preset.fromHex &&
+                      background?.gradientToHex === preset.toHex;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          onChangeBackgroundSettings({
+                            fillType: "gradient",
+                            gradientFromHex: preset.fromHex,
+                            gradientToHex: preset.toHex,
+                            gradientAngleDeg: preset.angleDeg,
+                          })
+                        }
+                        className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-[10px] font-medium transition ${
+                          active
+                            ? "border-brand-500 bg-brand-50/40 text-brand-700"
+                            : "border-slate-200 text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span
+                          className="h-4 w-4 shrink-0 rounded border border-slate-200"
+                          style={{
+                            backgroundImage: `linear-gradient(${preset.angleDeg}deg, ${preset.fromHex}, ${preset.toHex})`,
+                          }}
+                        />
+                        <span className="truncate">{preset.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <HexColorField
+                    label="Start color"
+                    ariaLabel="Gradient start"
+                    value={background?.gradientFromHex ?? "#FFE4D6"}
+                    presets={[]}
+                    recentColors={recentColors}
+                    onChange={(hex) =>
+                      onChangeBackgroundSettings({
+                        fillType: "gradient",
+                        gradientFromHex: hex,
+                      })
+                    }
+                    onCommitRecent={onCommitRecentColor}
+                  />
+                  <HexColorField
+                    label="End color"
+                    ariaLabel="Gradient end"
+                    value={background?.gradientToHex ?? "#FFF7ED"}
+                    presets={[]}
+                    recentColors={recentColors}
+                    onChange={(hex) =>
+                      onChangeBackgroundSettings({
+                        fillType: "gradient",
+                        gradientToHex: hex,
+                      })
+                    }
+                    onCommitRecent={onCommitRecentColor}
+                  />
+                </div>
+
+                <div>
+                  <span className="text-[11px] text-slate-500">Gradient angle</span>
+                  <div className="mt-1 grid grid-cols-4 gap-1">
+                    {[0, 45, 90, 135].map((deg) => {
+                      void gradientCoordsForAngle;
+                      return (
+                        <button
+                          key={deg}
+                          type="button"
+                          onClick={() =>
+                            onChangeBackgroundSettings({ gradientAngleDeg: deg })
+                          }
+                          className={`rounded border py-1 font-mono text-[10px] ${
+                            (background?.gradientAngleDeg ?? 135) === deg
+                              ? "border-brand-500 bg-brand-50 text-brand-700"
+                              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                          }`}
+                        >
+                          {deg}°
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Background Opacity */}
+            <label className="block border-t border-slate-100 pt-2.5 text-xs">
+              <span className="flex items-center justify-between text-[11px] text-slate-600">
+                <span className="font-medium">Background opacity</span>
+                <span className="font-mono font-semibold text-slate-900">
+                  {Math.round((background?.opacity ?? 1) * 100)}%
+                </span>
               </span>
+              <input
+                type="range"
+                aria-label="Background opacity percentage"
+                min={0}
+                max={100}
+                step={1}
+                value={Math.round((background?.opacity ?? 1) * 100)}
+                onChange={(e) =>
+                  onChangeBackgroundSettings({
+                    opacity: Number(e.target.value) / 100,
+                  })
+                }
+                className="mt-1 w-full accent-brand-500"
+              />
             </label>
+
+            {/* Subtle Patterns */}
+            <div className="space-y-2 border-t border-slate-100 pt-2.5">
+              <p className="text-[11px] font-medium text-slate-600">Subtle pattern overlay</p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {BACKGROUND_PATTERNS.map((pat) => (
+                  <button
+                    key={pat.id}
+                    type="button"
+                    aria-pressed={(background?.pattern ?? "none") === pat.id}
+                    onClick={() => onChangeBackgroundSettings({ pattern: pat.id })}
+                    className={`rounded-md border px-1.5 py-1 text-[10px] font-medium transition ${
+                      (background?.pattern ?? "none") === pat.id
+                        ? "border-brand-500 bg-brand-50 text-brand-700"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    {pat.label}
+                  </button>
+                ))}
+              </div>
+              {background?.pattern && background.pattern !== "none" && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <HexColorField
+                    label="Pattern tint"
+                    ariaLabel="Pattern tint"
+                    value={background.patternColorHex ?? "#0F172A"}
+                    presets={[]}
+                    onChange={(hex) =>
+                      onChangeBackgroundSettings({ patternColorHex: hex })
+                    }
+                    onCommitRecent={onCommitRecentColor}
+                  />
+                  <label className="block text-xs">
+                    <span className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>Intensity</span>
+                      <span className="font-mono">
+                        {Math.round((background.patternOpacity ?? 0.14) * 100)}%
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      aria-label="Pattern opacity"
+                      min={4}
+                      max={45}
+                      value={Math.round((background.patternOpacity ?? 0.14) * 100)}
+                      onChange={(e) =>
+                        onChangeBackgroundSettings({
+                          patternOpacity: Number(e.target.value) / 100,
+                        })
+                      }
+                      className="mt-2.5 w-full accent-brand-500"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+
+            {/* Custom Background Image Upload */}
+            <div className="space-y-2 border-t border-slate-100 pt-2.5">
+              <p className="text-[11px] font-medium text-slate-600">Background image</p>
+              {background?.imageDataUrl ? (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={background.imageDataUrl}
+                      alt="Background texture preview"
+                      className="h-9 w-9 shrink-0 rounded object-cover"
+                    />
+                    <span className="truncate text-[11px] font-medium text-slate-700">
+                      Custom photo
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClearBackgroundImage}
+                    aria-label="Remove background image"
+                    className="inline-flex items-center gap-1 rounded border border-red-200 bg-white px-2 py-1 text-[10px] font-medium text-red-600 hover:bg-red-50"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Remove
+                  </button>
+                </div>
+              ) : (
+                <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-[11px] font-medium text-slate-700 transition hover:border-brand-500 hover:bg-brand-50/20">
+                  {busyAction === "Uploading background..." ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-brand-600" />
+                  ) : (
+                    <ImagePlus className="h-3.5 w-3.5 text-brand-600" />
+                  )}
+                  <span>
+                    {busyAction === "Uploading background..."
+                      ? "Uploading..."
+                      : "Upload background photo"}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.svg,.webp"
+                    disabled={Boolean(busyAction)}
+                    onChange={onBackgroundImageUpload}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
           </div>
         )}
 

@@ -761,4 +761,98 @@ describe("Saved Design CRUD & Proof Generation API fidelity", () => {
     );
     expect(idorRes.status).toBe(404);
   });
+
+  it("saves, restores, generates proofs for enhanced typography/background/logo/badge properties and blocks foreign background image storage paths", async () => {
+    activeUserId = USER_A_ID;
+    const payload = makeValidDesignPayload();
+    const enhancedDesignState: DesignDocumentState = {
+      ...(payload.designState as unknown as DesignDocumentState),
+      orientation: "landscape",
+      background: {
+        fillType: "gradient",
+        gradientFromHex: "#FFE4D6",
+        gradientToHex: "#FFF7ED",
+        gradientAngleDeg: 135,
+        opacity: 0.85,
+        pattern: "dots",
+        patternColorHex: "#0F172A",
+        patternOpacity: 0.14,
+        imageStoragePath: `${USER_A_ID}/backgrounds/123_bg.png`,
+        imageDataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      },
+      elements: [
+        {
+          id: "badge-star",
+          kind: "shape",
+          shapeType: "starburst",
+          fillColorHex: "#FFE4E6",
+          strokeColorHex: "#E11D48",
+          strokeWidthMm: 0.7,
+          opacity: 0.92,
+          xMm: 20,
+          yMm: 20,
+          widthMm: 24,
+          heightMm: 24,
+          rotationDeg: 0,
+        },
+        makeTextEl({
+          id: "txt-enhanced",
+          fontWeight: "medium",
+          letterSpacingEm: 0.08,
+          lineHeight: 1.4,
+          textStrokeColorHex: "#18181B",
+          textStrokeWidthMm: 0.4,
+          shadowEnabled: true,
+        }),
+      ],
+    };
+
+    const res = await designsPOST(
+      new NextRequest("http://localhost:3000/api/designs", {
+        method: "POST",
+        body: JSON.stringify({
+          ...payload,
+          designState: enhancedDesignState,
+        }),
+      }),
+    );
+    expect([200, 201]).toContain(res.status);
+    const saved = (await res.json()) as {
+      design: { id: string; design_state: DesignDocumentState };
+      previewSvg: string;
+    };
+    expect(saved.design.design_state.background?.fillType).toBe("gradient");
+    expect(saved.design.design_state.background?.pattern).toBe("dots");
+    expect(saved.design.design_state.background?.opacity).toBe(0.85);
+    expect(saved.previewSvg).toContain("<linearGradient");
+    expect(saved.previewSvg).toContain("<pattern");
+    expect(saved.previewSvg).toContain('font-weight="500"');
+    expect(saved.previewSvg).toContain("<feDropShadow");
+
+    // Generate proof from saved enhanced state and verify visual parity
+    const proofRes = await proofsPOST(
+      new NextRequest("http://localhost:3000/api/proofs", {
+        method: "POST",
+        body: JSON.stringify({ savedDesignId: saved.design.id }),
+      }),
+    );
+    expect([200, 201]).toContain(proofRes.status);
+    const proofJson = (await proofRes.json()) as { proof: { preview_svg: string } };
+    expect(proofJson.proof.preview_svg).toContain("<linearGradient");
+    expect(proofJson.proof.preview_svg).toContain("<pattern");
+    expect(proofJson.proof.preview_svg).toContain('font-weight="500"');
+
+    // IDOR guard: User B cannot save a design referencing User A's background storage path
+    activeUserId = USER_B_ID;
+    const idorBgRes = await designsPOST(
+      new NextRequest("http://localhost:3000/api/designs", {
+        method: "POST",
+        body: JSON.stringify({
+          ...payload,
+          designState: enhancedDesignState,
+        }),
+      }),
+    );
+    expect(idorBgRes.status).toBe(403);
+  });
 });
