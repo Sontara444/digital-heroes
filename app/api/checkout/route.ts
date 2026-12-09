@@ -12,6 +12,7 @@ const checkoutSchema = z.object({
   widthMm: dimensionMm,
   heightMm: dimensionMm,
   quantity: orderQuantity,
+  expectedTotalIncVat: z.number().finite().positive().optional(),
   shippingAddress: shippingAddressSchema,
 });
 

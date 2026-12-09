@@ -434,4 +434,58 @@ describe("Stripe Checkout Success URL, Return Verification & Invoice Payment Gat
     const html = await unlockedInvoiceRes.text();
     expect(html).toContain(String(order.order_number));
   });
+
+  it("rejects mismatched client expectedTotalIncVat (409) and invalid materialCode (400) before creating an order or Stripe session", async () => {
+    const tamperedPriceResult = await placeOrder({
+      session: BUYER_SESSION,
+      origin: "http://localhost:3000",
+      input: {
+        ...CHECKOUT_INPUT,
+        expectedTotalIncVat: 1.0,
+      },
+    });
+    expect(tamperedPriceResult.ok).toBe(false);
+    if (!tamperedPriceResult.ok) {
+      expect(tamperedPriceResult.status).toBe(409);
+    }
+    expect(mockDb.orders).toHaveLength(0);
+    expect(stripeSessionCreateMock).not.toHaveBeenCalled();
+
+    const invalidMatResult = await placeOrder({
+      session: BUYER_SESSION,
+      origin: "http://localhost:3000",
+      input: {
+        ...CHECKOUT_INPUT,
+        materialCode: "free-material-bypass",
+      },
+    });
+    expect(invalidMatResult.ok).toBe(false);
+    if (!invalidMatResult.ok) {
+      expect(invalidMatResult.status).toBe(400);
+    }
+    expect(mockDb.orders).toHaveLength(0);
+    expect(stripeSessionCreateMock).not.toHaveBeenCalled();
+
+    // Valid configuration computes authoritative Stripe unit_amount and preserves cancel_url specs
+    const validRes = await placeOrder({
+      session: BUYER_SESSION,
+      origin: "http://localhost:3000",
+      input: {
+        ...CHECKOUT_INPUT,
+        widthMm: 250,
+        heightMm: 160,
+        quantity: 100,
+      },
+    });
+    expect(validRes.ok).toBe(true);
+    const sessionArgs = stripeSessionCreateMock.mock.calls[0]?.[0] as {
+      cancel_url: string;
+      line_items: Array<{ price_data: { unit_amount: number } }>;
+    };
+    const createdOrder = mockDb.orders[0];
+    expect(sessionArgs.line_items[0].price_data.unit_amount).toBe(
+      Math.round(Number(createdOrder.total_inc_vat) * 100),
+    );
+    expect(sessionArgs.cancel_url).toContain("qty=100&mat=tyvek-105&w=250&h=160&ori=landscape&cancelled=1");
+  });
 });

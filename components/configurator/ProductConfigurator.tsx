@@ -9,6 +9,10 @@ import {
   validateConfigurationDimensions,
 } from "@/lib/domain/pricing";
 import { buildLoginRedirectUrl } from "@/lib/auth/redirect-url";
+import {
+  resolveDimensionsForOrientation,
+  resolveOrientationFromDimensions,
+} from "@/lib/domain/orientation";
 import type { ProductConfigurationBundle } from "@/lib/services/pricing-catalogue";
 import type { Orientation } from "@/types/domain";
 import { Badge } from "@/components/ui/Badge";
@@ -63,11 +67,22 @@ export function ProductConfigurator({
       Math.max(initialSchema.minHeightMm, initialHeightMm ?? initialSchema.defaultHeightMm),
     ),
   );
-  const [orientation, setOrientation] = useState<Orientation>(() =>
-    initialOrientation && initialSchema.allowedOrientations.includes(initialOrientation)
-      ? initialOrientation
-      : initialSchema.allowedOrientations[0] ?? "landscape",
-  );
+  const [orientation, setOrientation] = useState<Orientation>(() => {
+    const initW = Math.min(
+      initialSchema.maxWidthMm,
+      Math.max(initialSchema.minWidthMm, initialWidthMm ?? initialSchema.defaultWidthMm),
+    );
+    const initH = Math.min(
+      initialSchema.maxHeightMm,
+      Math.max(initialSchema.minHeightMm, initialHeightMm ?? initialSchema.defaultHeightMm),
+    );
+    return resolveOrientationFromDimensions(
+      initW,
+      initH,
+      initialSchema.allowedOrientations,
+      initialOrientation,
+    );
+  });
   const [materialCode, setMaterialCode] = useState<string>(
     () =>
       initialBundle.materials.find((m) => m.code === initialMaterialCode)?.code ??
@@ -86,29 +101,31 @@ export function ProductConfigurator({
   function handleProductChange(newSlug: string) {
     const nextBundle = bundles.find((b) => b.product.slug === newSlug);
     if (!nextBundle) return;
+    const nextSchema = nextBundle.product.parameterSchema;
     setSelectedSlug(newSlug);
-    setWidthMm(nextBundle.product.parameterSchema.defaultWidthMm);
-    setHeightMm(nextBundle.product.parameterSchema.defaultHeightMm);
+    setWidthMm(nextSchema.defaultWidthMm);
+    setHeightMm(nextSchema.defaultHeightMm);
     setOrientation(
-      nextBundle.product.parameterSchema.allowedOrientations[0] ?? "landscape",
+      resolveOrientationFromDimensions(
+        nextSchema.defaultWidthMm,
+        nextSchema.defaultHeightMm,
+        nextSchema.allowedOrientations,
+      ),
     );
     setMaterialCode(nextBundle.materials[0]?.code ?? "std");
-    setQuantity(Math.max(nextBundle.product.parameterSchema.minQuantity, 50));
+    setQuantity(Math.max(nextSchema.minQuantity, 50));
   }
 
   function handleOrientationChange(nextOrientation: Orientation) {
-    setOrientation(nextOrientation);
-    if (nextOrientation === "square") {
-      const side = Math.min(schema.maxWidthMm, Math.max(schema.minWidthMm, widthMm));
-      setWidthMm(side);
-      setHeightMm(side);
-    } else if (nextOrientation === "landscape" && heightMm > widthMm) {
-      setWidthMm(Math.min(schema.maxWidthMm, heightMm));
-      setHeightMm(Math.min(schema.maxHeightMm, widthMm));
-    } else if (nextOrientation === "portrait" && widthMm > heightMm) {
-      setWidthMm(Math.min(schema.maxWidthMm, heightMm));
-      setHeightMm(Math.min(schema.maxHeightMm, widthMm));
-    }
+    const next = resolveDimensionsForOrientation({
+      currentWidthMm: widthMm,
+      currentHeightMm: heightMm,
+      nextOrientation,
+      schema,
+    });
+    setWidthMm(next.widthMm);
+    setHeightMm(next.heightMm);
+    setOrientation(next.orientation);
   }
 
   const activeMaterial =
@@ -334,7 +351,20 @@ export function ProductConfigurator({
                 min={schema.minWidthMm}
                 max={schema.maxWidthMm}
                 value={widthMm}
-                onChange={(e) => setWidthMm(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextW = Number(e.target.value);
+                  setWidthMm(nextW);
+                  if (Number.isFinite(nextW) && nextW > 0 && Number.isFinite(heightMm) && heightMm > 0) {
+                    setOrientation(
+                      resolveOrientationFromDimensions(
+                        nextW,
+                        heightMm,
+                        schema.allowedOrientations,
+                        orientation,
+                      ),
+                    );
+                  }
+                }}
                 className={NUMBER_INPUT_CLASS}
               />
             </div>
@@ -355,7 +385,20 @@ export function ProductConfigurator({
                 min={schema.minHeightMm}
                 max={schema.maxHeightMm}
                 value={heightMm}
-                onChange={(e) => setHeightMm(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextH = Number(e.target.value);
+                  setHeightMm(nextH);
+                  if (Number.isFinite(widthMm) && widthMm > 0 && Number.isFinite(nextH) && nextH > 0) {
+                    setOrientation(
+                      resolveOrientationFromDimensions(
+                        widthMm,
+                        nextH,
+                        schema.allowedOrientations,
+                        orientation,
+                      ),
+                    );
+                  }
+                }}
                 className={NUMBER_INPUT_CLASS}
               />
             </div>

@@ -1,4 +1,4 @@
-import { clampElementToPrintArea } from "@/lib/domain/fitting";
+import { clampElementToPrintArea, fitTextToBox } from "@/lib/domain/fitting";
 import type { CanvasElement, PrintAreaBounds } from "@/types/domain";
 
 export type ResizeHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
@@ -434,4 +434,100 @@ export function resizeElementDimensionsWithAspect(options: {
       (clamped.widthMm / Math.max(MIN_ELEMENT_MM, clamped.heightMm)).toFixed(4),
     ),
   };
+}
+
+/**
+ * Proportionally adapts and clamps every canvas element into updated print-area
+ * bounds (e.g. when flipping between Portrait, Landscape, and Square) while
+ * keeping aspect-locked artwork proportional and text fitted inside the safe area.
+ */
+export function reflowElementsForPrintArea(options: {
+  elements: CanvasElement[];
+  prevBounds: PrintAreaBounds;
+  nextBounds: PrintAreaBounds;
+}): CanvasElement[] {
+  const { elements, prevBounds, nextBounds } = options;
+  if (elements.length === 0) return elements;
+
+  if (
+    prevBounds.widthMm === nextBounds.widthMm &&
+    prevBounds.heightMm === nextBounds.heightMm &&
+    prevBounds.xMm === nextBounds.xMm &&
+    prevBounds.yMm === nextBounds.yMm
+  ) {
+    return elements.map((el) => clampElementToPrintArea(el, nextBounds));
+  }
+
+  const prevW = Math.max(1, prevBounds.widthMm);
+  const prevH = Math.max(1, prevBounds.heightMm);
+  const scaleX = nextBounds.widthMm / prevW;
+  const scaleY = nextBounds.heightMm / prevH;
+  const shortAxisScale =
+    Math.min(nextBounds.widthMm, nextBounds.heightMm) / Math.max(1, Math.min(prevW, prevH));
+
+  return elements.map((el) => {
+    const relCx = (el.xMm + el.widthMm / 2 - prevBounds.xMm) / prevW;
+    const relCy = (el.yMm + el.heightMm / 2 - prevBounds.yMm) / prevH;
+    const centerX = nextBounds.xMm + relCx * nextBounds.widthMm;
+    const centerY = nextBounds.yMm + relCy * nextBounds.heightMm;
+
+    const keepUniformAspect =
+      shouldMaintainAspectRatio(el) ||
+      (el.kind === "shape" && el.shapeType === "circle");
+
+    let nextW: number;
+    let nextH: number;
+
+    if (keepUniformAspect) {
+      const ratio =
+        el.naturalAspectRatio &&
+        Number.isFinite(el.naturalAspectRatio) &&
+        el.naturalAspectRatio > 0
+          ? el.naturalAspectRatio
+          : el.widthMm / Math.max(MIN_ELEMENT_MM, el.heightMm);
+
+      nextW = Math.max(MIN_ELEMENT_MM, el.widthMm * shortAxisScale);
+      nextH = Math.max(MIN_ELEMENT_MM, nextW / ratio);
+      if (nextW > nextBounds.widthMm) {
+        nextW = nextBounds.widthMm;
+        nextH = Math.max(MIN_ELEMENT_MM, nextW / ratio);
+      }
+      if (nextH > nextBounds.heightMm) {
+        nextH = nextBounds.heightMm;
+        nextW = Math.max(MIN_ELEMENT_MM, nextH * ratio);
+      }
+    } else {
+      nextW = Math.min(nextBounds.widthMm, Math.max(MIN_ELEMENT_MM, el.widthMm * scaleX));
+      nextH = Math.min(nextBounds.heightMm, Math.max(MIN_ELEMENT_MM, el.heightMm * scaleY));
+    }
+
+    let nextElement: CanvasElement = {
+      ...el,
+      widthMm: Number(nextW.toFixed(2)),
+      heightMm: Number(nextH.toFixed(2)),
+      xMm: centerX - nextW / 2,
+      yMm: centerY - nextH / 2,
+    };
+
+    if (nextElement.kind === "text") {
+      const fitted = fitTextToBox({
+        text: nextElement.text ?? "",
+        boxWidthMm: nextElement.widthMm,
+        boxHeightMm: nextElement.heightMm,
+        fontFamily: nextElement.fontFamily,
+        minFontSizePt: nextElement.minFontSizePt,
+        maxFontSizePt: nextElement.maxFontSizePt ?? nextElement.fontSizePt,
+        preferredFontSizePt: nextElement.maxFontSizePt ?? nextElement.fontSizePt,
+        shrinkToFit: nextElement.shrinkToFit ?? true,
+        minTrackingEm: nextElement.minTrackingEm,
+        maxTrackingEm: nextElement.maxTrackingEm,
+      });
+      nextElement = {
+        ...nextElement,
+        fontSizePt: fitted.fontSizePt,
+      };
+    }
+
+    return clampElementToPrintArea(nextElement, nextBounds);
+  });
 }

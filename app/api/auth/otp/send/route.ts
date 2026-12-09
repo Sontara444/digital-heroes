@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { clearConflictingSession } from "@/lib/auth/login-session";
+import { OTP_LENGTH, SIX_DIGIT_OTP_REGEX, normalizeOtpToken } from "@/lib/auth/otp-code";
 import { escapeHtml, sendTransactionalEmail } from "@/lib/services/email";
 import {
   RATE_LIMITS,
@@ -152,9 +153,22 @@ export async function POST(request: Request) {
         type: "magiclink",
         email,
       });
-      const otpCode = linkData?.properties?.email_otp;
+      const otpCode = normalizeOtpToken(linkData?.properties?.email_otp);
 
       if (!linkErr && otpCode) {
+        if (!SIX_DIGIT_OTP_REGEX.test(otpCode)) {
+          console.warn("[auth:otp-send] Generated OTP length mismatch", {
+            expectedDigits: OTP_LENGTH,
+            actualDigits: otpCode.length,
+          });
+          return NextResponse.json(
+            {
+              error: `Login codes must be ${OTP_LENGTH} digits, but Supabase generated a ${otpCode.length}-digit code. Set Email OTP Length to ${OTP_LENGTH} in Supabase Dashboard and try again.`,
+            },
+            { status: 500 },
+          );
+        }
+
         const emailResult = await sendTransactionalEmail({
           to: email,
           subject: "Your Digital Heroes login code",

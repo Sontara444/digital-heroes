@@ -10,8 +10,13 @@ import {
   fitLogoDimensionsToBounds,
   getElementDisplayName,
   normalizeRotationDeg,
+  reflowElementsForPrintArea,
   type CanvasAlignment,
 } from "@/lib/domain/designer-geometry";
+import {
+  resolveDimensionsForOrientation,
+  resolveOrientationFromDimensions,
+} from "@/lib/domain/orientation";
 import { buildLoginRedirectUrl } from "@/lib/auth/redirect-url";
 import type { ProductConfigurationBundle } from "@/lib/services/pricing-catalogue";
 import type {
@@ -176,12 +181,28 @@ export function WebToPrintDesigner({
       ),
     ),
   );
-  const [orientation, setOrientation] = useState<Orientation>(() =>
-    initialOrientation &&
-    initialSchema.allowedOrientations.includes(initialOrientation)
-      ? initialOrientation
-      : initialSchema.allowedOrientations[0] ?? "landscape",
-  );
+  const [orientation, setOrientation] = useState<Orientation>(() => {
+    const initW = Math.min(
+      initialSchema.maxWidthMm,
+      Math.max(
+        initialSchema.minWidthMm,
+        initialWidthMm ?? initialSchema.defaultWidthMm,
+      ),
+    );
+    const initH = Math.min(
+      initialSchema.maxHeightMm,
+      Math.max(
+        initialSchema.minHeightMm,
+        initialHeightMm ?? initialSchema.defaultHeightMm,
+      ),
+    );
+    return resolveOrientationFromDimensions(
+      initW,
+      initH,
+      initialSchema.allowedOrientations,
+      initialOrientation,
+    );
+  });
   const [materialCode, setMaterialCode] = useState<string>(
     () =>
       initialBundle.materials.find((m) => m.code === initialMaterialCode)?.code ??
@@ -424,7 +445,20 @@ export function WebToPrintDesigner({
         if (draft.backgroundColorHex) setBackgroundColorHex(draft.backgroundColorHex);
         if (typeof draft.widthMm === "number") setWidthMm(draft.widthMm);
         if (typeof draft.heightMm === "number") setHeightMm(draft.heightMm);
-        if (draft.orientation) setOrientation(draft.orientation);
+        if (draft.orientation) {
+          setOrientation(draft.orientation);
+        } else if (
+          typeof draft.widthMm === "number" &&
+          typeof draft.heightMm === "number"
+        ) {
+          setOrientation(
+            resolveOrientationFromDimensions(
+              draft.widthMm,
+              draft.heightMm,
+              initialSchema.allowedOrientations,
+            ),
+          );
+        }
         if (draft.materialCode) setMaterialCode(draft.materialCode);
         if (typeof draft.quantity === "number") setQuantity(draft.quantity);
         if (Array.isArray(draft.elements) && draft.elements.length > 0) {
@@ -453,7 +487,9 @@ export function WebToPrintDesigner({
     setSelectedSlug(slug);
     setWidthMm(w);
     setHeightMm(h);
-    setOrientation(nextSchema.allowedOrientations[0] ?? "landscape");
+    setOrientation(
+      resolveOrientationFromDimensions(w, h, nextSchema.allowedOrientations),
+    );
     setMaterialCode(next.materials[0]?.code ?? "std");
     setQuantity(Math.max(nextSchema.minQuantity, 50));
     setElements(nextEls);
@@ -473,15 +509,47 @@ export function WebToPrintDesigner({
     nextH: number,
     nextOri?: Orientation,
   ) {
-    const clampedW = Math.min(schema.maxWidthMm, Math.max(schema.minWidthMm, nextW));
-    const clampedH = Math.min(schema.maxHeightMm, Math.max(schema.minHeightMm, nextH));
+    const clampedW = Math.min(
+      schema.maxWidthMm,
+      Math.max(schema.minWidthMm, Math.round(nextW)),
+    );
+    const clampedH = Math.min(
+      schema.maxHeightMm,
+      Math.max(schema.minHeightMm, Math.round(nextH)),
+    );
+    const resolvedOri = resolveOrientationFromDimensions(
+      clampedW,
+      clampedH,
+      schema.allowedOrientations,
+      nextOri ?? orientation,
+    );
+    const prevBounds = computePrintAreaBounds(widthMm, heightMm);
     const nextBounds = computePrintAreaBounds(clampedW, clampedH);
     pushHistorySnapshot();
     setWidthMm(clampedW);
     setHeightMm(clampedH);
-    if (nextOri) setOrientation(nextOri);
+    setOrientation(resolvedOri);
+    setHasUnsavedChanges(true);
     setElements((prev) =>
-      prev.map((el) => clampElementToPrintArea(el, nextBounds)),
+      reflowElementsForPrintArea({
+        elements: prev,
+        prevBounds,
+        nextBounds,
+      }),
+    );
+  }
+
+  function handleOrientationChange(nextOri: Orientation) {
+    const resolved = resolveDimensionsForOrientation({
+      currentWidthMm: widthMm,
+      currentHeightMm: heightMm,
+      nextOrientation: nextOri,
+      schema,
+    });
+    handleDimensionsChange(
+      resolved.widthMm,
+      resolved.heightMm,
+      resolved.orientation,
     );
   }
 
@@ -1240,6 +1308,7 @@ export function WebToPrintDesigner({
   const designDocument: DesignDocumentState = useMemo(
     () => ({
       mode,
+      orientation,
       widthMm,
       heightMm,
       bleedMm: schema.defaultBleedMm,
@@ -1261,6 +1330,7 @@ export function WebToPrintDesigner({
     }),
     [
       mode,
+      orientation,
       widthMm,
       heightMm,
       schema.defaultBleedMm,
@@ -1487,6 +1557,7 @@ export function WebToPrintDesigner({
         }}
         widthMm={widthMm}
         heightMm={heightMm}
+        orientation={orientation}
         bleedMm={schema.defaultBleedMm}
         targetDpi={schema.targetDpi}
         canUndo={pastSnapshots.length > 0}
@@ -1616,6 +1687,7 @@ export function WebToPrintDesigner({
           widthMm={widthMm}
           heightMm={heightMm}
           orientation={orientation}
+          onChangeOrientation={handleOrientationChange}
           quantity={quantity}
           onChangeQuantity={(qty) => {
             setQuantity(qty);

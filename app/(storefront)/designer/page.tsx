@@ -76,6 +76,8 @@ async function DesignerContent({
     if (saved) {
       const matchedBundle = bundles.find((b) => b.product.id === saved.product_id);
       const snap = (saved.configuration_snapshot ?? {}) as Record<string, unknown>;
+      const savedState = saved.design_state as DesignDocumentState;
+      const rawOrientation = snap.orientation ?? savedState?.orientation;
       initialSavedDesign = {
         id: saved.id,
         title: saved.title,
@@ -84,13 +86,13 @@ async function DesignerContent({
           String(snap.productSlug ?? bundles[0].product.slug),
         materialCode: String(snap.materialCode ?? "std"),
         orientation:
-          snap.orientation === "portrait" ||
-          snap.orientation === "landscape" ||
-          snap.orientation === "square"
-            ? (snap.orientation as Orientation)
+          rawOrientation === "portrait" ||
+          rawOrientation === "landscape" ||
+          rawOrientation === "square"
+            ? (rawOrientation as Orientation)
             : undefined,
         quantity: typeof snap.quantity === "number" ? snap.quantity : undefined,
-        designState: saved.design_state as DesignDocumentState,
+        designState: savedState,
         proofs: (proofs ?? []).map((p) => ({
           id: p.id,
           versionNumber: p.version_number,

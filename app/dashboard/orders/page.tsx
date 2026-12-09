@@ -19,18 +19,18 @@ export default async function CustomerOrdersPage(props: PageProps<"/dashboard/or
   const sessionId =
     typeof searchParams.session_id === "string" ? searchParams.session_id : undefined;
 
-  if (sessionId && sessionId.startsWith("cs_")) {
-    await verifyStripeCheckoutReturn({
-      sessionId,
-      userId,
-      orderNumber: order,
-      stripeKey: process.env.STRIPE_SECRET_KEY,
-    });
-  }
+  const verifyResult =
+    sessionId && sessionId.startsWith("cs_")
+      ? await verifyStripeCheckoutReturn({
+          sessionId,
+          userId,
+          orderNumber: order,
+          stripeKey: process.env.STRIPE_SECRET_KEY,
+        })
+      : undefined;
 
   const orders = await getCustomerOrders(userId);
-  const returnedFromCheckout =
-    typeof searchParams.session_id === "string" || searchParams.paid === "1";
+  const returnedFromCheckout = Boolean(sessionId && sessionId.startsWith("cs_"));
 
   return (
     <>
@@ -48,6 +48,8 @@ export default async function CustomerOrdersPage(props: PageProps<"/dashboard/or
         orders={orders}
         highlightedOrderNumber={order}
         returnedFromCheckout={returnedFromCheckout}
+        checkoutSessionId={sessionId}
+        checkoutVerifyStatus={verifyResult?.status}
         paymentCancelled={searchParams.cancelled === "1"}
       />
     </>

@@ -10,6 +10,7 @@ import {
   Undo2,
 } from "lucide-react";
 import type { ProductConfigurationBundle } from "@/lib/services/pricing-catalogue";
+import type { Orientation } from "@/types/domain";
 
 interface DesignerToolbarProps {
   bundles: ProductConfigurationBundle[];
@@ -19,6 +20,7 @@ interface DesignerToolbarProps {
   onTitleChange: (title: string) => void;
   widthMm: number;
   heightMm: number;
+  orientation: Orientation;
   bleedMm: number;
   targetDpi: number;
   canUndo: boolean;
@@ -42,6 +44,7 @@ export function DesignerToolbar({
   onTitleChange,
   widthMm,
   heightMm,
+  orientation,
   bleedMm,
   targetDpi,
   canUndo,
@@ -84,10 +87,16 @@ export function DesignerToolbar({
 
         <div
           className="hidden items-center divide-x divide-slate-200 rounded-lg border border-slate-200 bg-slate-50 text-[11px] text-slate-600 xl:flex"
-          title="Physical trim dimensions, bleed, and export resolution"
+          title="Physical trim dimensions, orientation, bleed, and export resolution"
         >
           <span className="px-2.5 py-1.5 font-mono font-semibold text-slate-900 tabular-nums">
             {widthMm} × {heightMm} mm
+          </span>
+          <span
+            aria-label="Canvas orientation"
+            className="px-2.5 py-1.5 font-medium capitalize text-slate-700"
+          >
+            {orientation}
           </span>
           <span className="px-2.5 py-1.5">{bleedMm}mm bleed</span>
           <span className="px-2.5 py-1.5 font-mono">{targetDpi} DPI</span>

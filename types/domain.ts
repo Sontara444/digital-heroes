@@ -214,6 +214,7 @@ export interface CanvasElement {
 
 export interface DesignDocumentState {
   mode: "designer" | "upload";
+  orientation?: Orientation;
   widthMm: number;
   heightMm: number;
   bleedMm: number;

@@ -5,6 +5,7 @@ import {
   calculateConfigurationPrice,
   validateConfigurationDimensions,
 } from "@/lib/domain/pricing";
+import { resolveOrientationFromDimensions } from "@/lib/domain/orientation";
 import { getAllConfigurationBundles } from "@/lib/services/pricing-catalogue";
 import { buildXeroInvoicePayload } from "@/lib/services/accounting";
 import { executeServerPrintJob } from "@/lib/services/print-engine";
@@ -26,6 +27,8 @@ export interface PlaceOrderInput {
   widthMm: number;
   heightMm: number;
   quantity: number;
+  /** Optional client-displayed VAT-inclusive total verified strictly against server pricing. */
+  expectedTotalIncVat?: number;
   shippingAddress: ShippingAddress;
   /** Set when the order is a one-click reorder of a previous order. */
   reorderOf?: { orderNumber: string } | null;
@@ -135,8 +138,23 @@ export async function placeOrder(options: {
     return { ok: false, status: 400, error: dimCheck.error };
   }
 
-  const material =
-    bundle.materials.find((m) => m.code === input.materialCode) ?? bundle.materials[0];
+  const requestedMaterialCode = input.materialCode?.trim();
+  const matchedMaterial = requestedMaterialCode
+    ? bundle.materials.find((m) => m.code === requestedMaterialCode)
+    : bundle.materials[0];
+  if (requestedMaterialCode && requestedMaterialCode !== "std" && !matchedMaterial) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Selected substrate/material is invalid for this product.",
+    };
+  }
+  const material = matchedMaterial ?? bundle.materials[0];
+  const resolvedOrientation = resolveOrientationFromDimensions(
+    input.widthMm,
+    input.heightMm,
+    bundle.product.parameterSchema.allowedOrientations,
+  );
 
   const breakdown = calculateConfigurationPrice({
     parameterSchema: bundle.product.parameterSchema,
@@ -147,6 +165,26 @@ export async function placeOrder(options: {
     heightMm: input.heightMm,
     quantity: input.quantity,
   });
+
+  const authoritativePence = Math.round(breakdown.totalIncVat * 100);
+  if (!Number.isFinite(breakdown.totalIncVat) || authoritativePence < 30) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Calculated order total is invalid for online payment.",
+    };
+  }
+
+  if (
+    typeof input.expectedTotalIncVat === "number" &&
+    Math.abs(input.expectedTotalIncVat - breakdown.totalIncVat) > 0.01
+  ) {
+    return {
+      ok: false,
+      status: 409,
+      error: `Order total updated to £${breakdown.totalIncVat.toFixed(2)} under current pricing rules. Please refresh checkout and confirm before paying.`,
+    };
+  }
 
   const orderNumber = generateOrderNumber();
   const invoiceNumber = `INV-${orderNumber}`;
@@ -212,6 +250,7 @@ export async function placeOrder(options: {
         materialName: material?.name ?? "Standard",
         widthMm: input.widthMm,
         heightMm: input.heightMm,
+        orientation: resolvedOrientation,
         quantity: breakdown.quantity,
         discountPercent: breakdown.discountPercent,
         proofVersion: proof.version_label,
@@ -263,7 +302,7 @@ export async function placeOrder(options: {
           quantity: 1,
           price_data: {
             currency: "gbp",
-            unit_amount: Math.round(breakdown.totalIncVat * 100),
+            unit_amount: authoritativePence,
             product_data: {
               name: `${isReorder ? "Reorder · " : ""}${bundle.product.name} (${breakdown.quantity} units)`,
               description: `${input.widthMm}x${input.heightMm}mm · Proof ${proof.version_label} · Inc. VAT`,
@@ -281,7 +320,7 @@ export async function placeOrder(options: {
       success_url: `${origin}/dashboard/orders?order=${encodeURIComponent(orderNumber)}&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: isReorder
         ? `${origin}/dashboard/orders?order=${encodeURIComponent(orderNumber)}&cancelled=1`
-        : `${origin}/checkout?designId=${design.id}&proofId=${proof.id}&cancelled=1`,
+        : `${origin}/checkout?designId=${design.id}&proofId=${proof.id}&qty=${breakdown.quantity}&mat=${encodeURIComponent(material?.code ?? "std")}&w=${input.widthMm}&h=${input.heightMm}&ori=${resolvedOrientation}&cancelled=1`,
     });
 
     if (!checkoutSession.url) {

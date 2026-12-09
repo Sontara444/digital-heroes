@@ -4,6 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, KeyRound, Loader2, Mail, RefreshCw } from "lucide-react";
 import { z } from "zod";
 import { useToast } from "@/components/ui/ToastProvider";
+import {
+  OTP_LENGTH,
+  SIX_DIGIT_OTP_REGEX,
+  applyOtpDigitChange,
+  formatOtpLengthErrorMessage,
+  parsePastedOtpDigits,
+} from "@/lib/auth/otp-code";
 
 interface EmailOtpLoginFormProps {
   email: string;
@@ -19,7 +26,6 @@ const INPUT_CLASS =
 
 const LABEL_CLASS = "mb-1.5 block text-sm font-medium text-slate-700";
 
-const OTP_LENGTH = 6;
 const EMPTY_DIGITS = Array.from({ length: OTP_LENGTH }, () => "");
 
 export function EmailOtpLoginForm({
@@ -137,7 +143,7 @@ export function EmailOtpLoginForm({
     event.preventDefault();
     onClearError();
 
-    if (!/^\d{6}$/.test(otpCode)) {
+    if (!SIX_DIGIT_OTP_REGEX.test(otpCode)) {
       const msg = "Please enter the complete 6-digit code from your email.";
       onError(msg);
       toast.error("Incomplete code", msg);
@@ -198,26 +204,26 @@ export function EmailOtpLoginForm({
     }
   }
 
+  function reportOtpLengthMismatch(actualDigits: number) {
+    const msg = formatOtpLengthErrorMessage(actualDigits);
+    onError(msg);
+    toast.error("Invalid code length", msg);
+  }
+
   function handleDigitChange(index: number, rawValue: string) {
-    const cleaned = rawValue.replace(/\D/g, "");
-    if (!cleaned) {
-      setDigits((prev) => prev.map((d, i) => (i === index ? "" : d)));
+    const result = applyOtpDigitChange(digits, index, rawValue);
+    if (result.kind === "length_mismatch") {
+      reportOtpLengthMismatch(result.actualDigits);
       return;
     }
-
-    if (cleaned.length > 1) {
-      const chars = cleaned.slice(0, OTP_LENGTH).split("");
-      setDigits((prev) =>
-        prev.map((d, i) => (chars[i] !== undefined ? chars[i] : d)),
-      );
-      const nextFocus = Math.min(OTP_LENGTH - 1, chars.length - 1);
-      digitRefs.current[nextFocus]?.focus();
-      return;
-    }
-
-    setDigits((prev) => prev.map((d, i) => (i === index ? cleaned : d)));
-    if (index < OTP_LENGTH - 1) {
-      digitRefs.current[index + 1]?.focus();
+    if (result.kind === "ok") {
+      if (rawValue.replace(/\D/g, "")) {
+        onClearError();
+      }
+      setDigits(result.digits);
+      if (result.nextFocusIndex !== null) {
+        digitRefs.current[result.nextFocusIndex]?.focus();
+      }
     }
   }
 
@@ -236,13 +242,18 @@ export function EmailOtpLoginForm({
   }
 
   function handlePaste(e: React.ClipboardEvent<HTMLInputElement>) {
-    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, OTP_LENGTH);
-    if (!pasted) return;
+    const result = parsePastedOtpDigits(e.clipboardData.getData("text"));
+    if (result.kind === "empty") return;
     e.preventDefault();
-    const next = Array.from({ length: OTP_LENGTH }, (_, i) => pasted[i] ?? "");
-    setDigits(next);
-    const focusIndex = Math.min(OTP_LENGTH - 1, pasted.length - 1);
-    digitRefs.current[Math.max(0, focusIndex)]?.focus();
+    if (result.kind === "length_mismatch") {
+      reportOtpLengthMismatch(result.actualDigits);
+      return;
+    }
+    onClearError();
+    setDigits(result.digits);
+    if (result.nextFocusIndex !== null) {
+      digitRefs.current[result.nextFocusIndex]?.focus();
+    }
   }
 
   function handleChangeEmail() {

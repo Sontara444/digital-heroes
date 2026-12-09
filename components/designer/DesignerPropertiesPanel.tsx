@@ -74,6 +74,7 @@ interface DesignerPropertiesPanelProps {
   widthMm: number;
   heightMm: number;
   orientation: Orientation;
+  onChangeOrientation: (orientation: Orientation) => void;
   quantity: number;
   onChangeQuantity: (qty: number) => void;
   onChangeDimensions: (nextW: number, nextH: number, nextOri?: Orientation) => void;
@@ -98,6 +99,8 @@ function MmNumberInput({
   disabled,
   ariaLabel,
   onCommit,
+  commitIfValidOnly = false,
+  className = "mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs outline-none focus:border-brand-500",
 }: {
   value: number;
   step?: number;
@@ -106,10 +109,19 @@ function MmNumberInput({
   disabled?: boolean;
   ariaLabel?: string;
   onCommit: (next: number) => void;
+  commitIfValidOnly?: boolean;
+  className?: string;
 }) {
   const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState("");
   const formatted = String(Number(value.toFixed(1)));
+
+  function clampWithinRange(num: number): number {
+    let next = num;
+    if (min !== undefined) next = Math.max(min, next);
+    if (max !== undefined) next = Math.min(max, next);
+    return next;
+  }
 
   return (
     <input
@@ -124,16 +136,33 @@ function MmNumberInput({
         setDraft(formatted);
         setFocused(true);
       }}
-      onBlur={() => setFocused(false)}
+      onBlur={() => {
+        setFocused(false);
+        if (commitIfValidOnly) {
+          const parsed = Number(draft);
+          const committed =
+            draft !== "" && Number.isFinite(parsed)
+              ? clampWithinRange(parsed)
+              : clampWithinRange(value);
+          if (committed !== value) {
+            onCommit(committed);
+          }
+        }
+      }}
       onChange={(e) => {
         const raw = e.target.value;
         setDraft(raw);
         const parsed = Number(raw);
-        if (raw !== "" && Number.isFinite(parsed)) {
-          onCommit(parsed);
+        if (raw === "" || !Number.isFinite(parsed)) return;
+        if (
+          commitIfValidOnly &&
+          ((min !== undefined && parsed < min) || (max !== undefined && parsed > max))
+        ) {
+          return;
         }
+        onCommit(parsed);
       }}
-      className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs outline-none focus:border-brand-500"
+      className={className}
     />
   );
 }
@@ -162,6 +191,7 @@ export function DesignerPropertiesPanel({
   widthMm,
   heightMm,
   orientation,
+  onChangeOrientation,
   quantity,
   onChangeQuantity,
   onChangeDimensions,
@@ -181,6 +211,99 @@ export function DesignerPropertiesPanel({
   const canMoveForward =
     single !== null && selectedLayerIndex >= 0 && selectedLayerIndex < totalLayers - 1;
   const canMoveBackward = single !== null && selectedLayerIndex > 0;
+
+  const jobSpecControls = (
+    <div className="space-y-3 text-xs">
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block">
+          <span className="text-[11px] text-slate-500">
+            Width ({schema.minWidthMm}–{schema.maxWidthMm} mm)
+          </span>
+          <MmNumberInput
+            ariaLabel="Canvas width (mm)"
+            step={1}
+            min={schema.minWidthMm}
+            max={schema.maxWidthMm}
+            value={widthMm}
+            commitIfValidOnly
+            onCommit={(val) => onChangeDimensions(Math.round(val), heightMm)}
+            className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono text-xs outline-none focus:border-brand-500"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[11px] text-slate-500">
+            Height ({schema.minHeightMm}–{schema.maxHeightMm} mm)
+          </span>
+          <MmNumberInput
+            ariaLabel="Canvas height (mm)"
+            step={1}
+            min={schema.minHeightMm}
+            max={schema.maxHeightMm}
+            value={heightMm}
+            commitIfValidOnly
+            onCommit={(val) => onChangeDimensions(widthMm, Math.round(val))}
+            className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono text-xs outline-none focus:border-brand-500"
+          />
+        </label>
+      </div>
+
+      {schema.allowedOrientations.length > 1 && (
+        <div>
+          <span className="text-[11px] text-slate-500">Orientation</span>
+          <div className="mt-1 flex gap-1.5" role="group" aria-label="Canvas orientation">
+            {schema.allowedOrientations.map((ori) => (
+              <button
+                key={ori}
+                type="button"
+                aria-pressed={orientation === ori}
+                onClick={() => onChangeOrientation(ori)}
+                className={`flex-1 rounded-lg border py-1.5 text-[11px] font-medium capitalize transition-colors ${
+                  orientation === ori
+                    ? "border-brand-500 bg-brand-50 text-brand-700"
+                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              >
+                {ori}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {materials.length > 0 && (
+        <label className="block">
+          <span className="text-[11px] text-slate-500">Substrate / material</span>
+          <select
+            value={materialCode}
+            onChange={(e) => onChangeMaterial(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-brand-500"
+          >
+            {materials.map((m) => (
+              <option key={m.code} value={m.code}>
+                {m.name} · {m.finish}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      <label className="block">
+        <span className="text-[11px] text-slate-500">
+          Run quantity (min {schema.minQuantity})
+        </span>
+        <MmNumberInput
+          ariaLabel="Run quantity"
+          step={1}
+          min={schema.minQuantity}
+          max={100000}
+          value={quantity}
+          commitIfValidOnly
+          onCommit={(val) => onChangeQuantity(Math.round(val))}
+          className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs outline-none focus:border-brand-500"
+        />
+      </label>
+    </div>
+  );
 
   return (
     <aside
@@ -862,6 +985,13 @@ export function DesignerPropertiesPanel({
                     </button>
                   </div>
                 </div>
+
+                <div className="border-t border-slate-200 pt-3.5">
+                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Canvas &amp; Run Specs
+                  </p>
+                  {jobSpecControls}
+                </div>
               </div>
             ) : (
               /* Canvas / Job Spec Controls when nothing is selected */
@@ -869,116 +999,7 @@ export function DesignerPropertiesPanel({
                 <p className="text-[11px] leading-relaxed text-slate-500">
                   Click any element on the canvas to adjust typography, geometry, and style — or customize run specs below.
                 </p>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block">
-                    <span className="text-[11px] text-slate-500">
-                      Width ({schema.minWidthMm}–{schema.maxWidthMm} mm)
-                    </span>
-                    <input
-                      type="number"
-                      min={schema.minWidthMm}
-                      max={schema.maxWidthMm}
-                      value={widthMm}
-                      onChange={(e) =>
-                        onChangeDimensions(
-                          Math.min(
-                            schema.maxWidthMm,
-                            Math.max(schema.minWidthMm, Number(e.target.value) || schema.minWidthMm),
-                          ),
-                          heightMm,
-                        )
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono text-xs outline-none focus:border-brand-500"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="text-[11px] text-slate-500">
-                      Height ({schema.minHeightMm}–{schema.maxHeightMm} mm)
-                    </span>
-                    <input
-                      type="number"
-                      min={schema.minHeightMm}
-                      max={schema.maxHeightMm}
-                      value={heightMm}
-                      onChange={(e) =>
-                        onChangeDimensions(
-                          widthMm,
-                          Math.min(
-                            schema.maxHeightMm,
-                            Math.max(schema.minHeightMm, Number(e.target.value) || schema.minHeightMm),
-                          ),
-                        )
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono text-xs outline-none focus:border-brand-500"
-                    />
-                  </label>
-                </div>
-
-                {schema.allowedOrientations.length > 1 && (
-                  <div>
-                    <span className="text-[11px] text-slate-500">Orientation</span>
-                    <div className="mt-1 flex gap-1.5">
-                      {schema.allowedOrientations.map((ori) => (
-                        <button
-                          key={ori}
-                          type="button"
-                          onClick={() => {
-                            if (ori === "landscape" && heightMm > widthMm) {
-                              onChangeDimensions(heightMm, widthMm, ori);
-                            } else if (ori === "portrait" && widthMm > heightMm) {
-                              onChangeDimensions(heightMm, widthMm, ori);
-                            } else {
-                              onChangeDimensions(widthMm, heightMm, ori);
-                            }
-                          }}
-                          className={`flex-1 rounded-lg border py-1.5 text-[11px] font-medium capitalize ${
-                            orientation === ori
-                              ? "border-brand-500 bg-brand-50 text-brand-700"
-                              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                          }`}
-                        >
-                          {ori}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {materials.length > 0 && (
-                  <label className="block">
-                    <span className="text-[11px] text-slate-500">Substrate / material</span>
-                    <select
-                      value={materialCode}
-                      onChange={(e) => onChangeMaterial(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-brand-500"
-                    >
-                      {materials.map((m) => (
-                        <option key={m.code} value={m.code}>
-                          {m.name} · {m.finish}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-
-                <label className="block">
-                  <span className="text-[11px] text-slate-500">
-                    Run quantity (min {schema.minQuantity})
-                  </span>
-                  <input
-                    type="number"
-                    min={schema.minQuantity}
-                    max={100000}
-                    value={quantity}
-                    onChange={(e) =>
-                      onChangeQuantity(
-                        Math.max(schema.minQuantity, Number(e.target.value) || schema.minQuantity),
-                      )
-                    }
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs outline-none focus:border-brand-500"
-                  />
-                </label>
+                {jobSpecControls}
               </div>
             )
           ) : (
@@ -1065,23 +1086,34 @@ export function DesignerPropertiesPanel({
 
       {/* Persistent Checkout Gate Card */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-        <div className="flex items-end justify-between">
+        <div className="flex items-end justify-between gap-2">
           <div>
             <p className="text-[11px] font-medium text-slate-500">Order total</p>
-            <p className="text-[11px] text-slate-400">
-              {quantity.toLocaleString("en-GB")} units · inc. VAT
+            <p className="text-[11px] capitalize text-slate-400">
+              {priceBreakdown.widthMm} × {priceBreakdown.heightMm} mm · {orientation}
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {quantity.toLocaleString("en-GB")} units ·{" "}
+              {formatCurrency(priceBreakdown.unitPriceIncVat)}/unit · inc. VAT
             </p>
           </div>
-          <span className="text-lg font-semibold tracking-tight text-slate-900 tabular-nums">
-            {formatCurrency(priceBreakdown.totalIncVat)}
-          </span>
+          <div className="text-right">
+            <span className="text-lg font-semibold tracking-tight text-slate-900 tabular-nums">
+              {formatCurrency(priceBreakdown.totalIncVat)}
+            </span>
+            {priceBreakdown.discountPercent > 0 && (
+              <p className="text-[10px] font-semibold text-emerald-700">
+                {priceBreakdown.discountPercent}% bulk discount
+              </p>
+            )}
+          </div>
         </div>
 
         {approvedProof && savedDesignId ? (
           <Link
             href={`/checkout?designId=${savedDesignId}&proofId=${approvedProof.id}&qty=${quantity}&mat=${encodeURIComponent(
               materialCode,
-            )}&w=${widthMm}&h=${heightMm}`}
+            )}&w=${widthMm}&h=${heightMm}&ori=${orientation}`}
             className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-brand-500 px-3 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-brand-600"
           >
             Proceed to checkout ({approvedProof.versionLabel})

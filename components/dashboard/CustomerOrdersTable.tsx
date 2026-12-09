@@ -1,10 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, FileText, Receipt, RefreshCw, Search, XCircle } from "lucide-react";
+import { AlertCircle, CheckCircle2, Clock, FileText, Receipt, RefreshCw, Search, XCircle } from "lucide-react";
 import { formatCurrency } from "@/lib/domain/pricing";
+import {
+  claimNotificationOnce,
+  resolveOrderCheckoutNotice,
+  type CheckoutReturnVerifyStatus,
+} from "@/lib/domain/checkout-notification";
 import { formatDate } from "@/lib/format";
 import type { CustomerOrderSummary } from "@/lib/services/customer-portal";
 import type { PipelineStage } from "@/types/domain";
@@ -18,6 +23,8 @@ interface CustomerOrdersTableProps {
   orders: CustomerOrderSummary[];
   highlightedOrderNumber?: string;
   returnedFromCheckout?: boolean;
+  checkoutSessionId?: string;
+  checkoutVerifyStatus?: CheckoutReturnVerifyStatus;
   paymentCancelled?: boolean;
 }
 
@@ -25,6 +32,8 @@ export function CustomerOrdersTable({
   orders,
   highlightedOrderNumber,
   returnedFromCheckout = false,
+  checkoutSessionId,
+  checkoutVerifyStatus,
   paymentCancelled = false,
 }: CustomerOrdersTableProps) {
   const router = useRouter();
@@ -33,6 +42,7 @@ export function CustomerOrdersTable({
   const [stage, setStage] = useState<"ALL" | PipelineStage>("ALL");
   const [reorderTarget, setReorderTarget] = useState<CustomerOrderSummary | null>(null);
   const [reorderingId, setReorderingId] = useState<string | null>(null);
+  const notifiedKeysRef = useRef<Set<string>>(new Set());
 
   const highlightedOrder = useMemo(
     () =>
@@ -41,30 +51,74 @@ export function CustomerOrdersTable({
         : undefined,
     [orders, highlightedOrderNumber],
   );
-  const isVerifiedPaid = highlightedOrder?.paymentStatus === "paid";
+
+  const checkoutNotice = useMemo(
+    () =>
+      resolveOrderCheckoutNotice({
+        highlightedOrderNumber,
+        returnedFromCheckout,
+        paymentCancelled,
+        checkoutSessionId,
+        checkoutVerifyStatus,
+        paymentStatus: highlightedOrder?.paymentStatus,
+        paymentProvider: highlightedOrder?.paymentProvider,
+        hasHighlightedOrder: Boolean(highlightedOrder),
+      }),
+    [
+      highlightedOrderNumber,
+      returnedFromCheckout,
+      paymentCancelled,
+      checkoutSessionId,
+      checkoutVerifyStatus,
+      highlightedOrder,
+    ],
+  );
 
   useEffect(() => {
-    if (!returnedFromCheckout || !highlightedOrderNumber || paymentCancelled) return;
-    if (isVerifiedPaid) {
-      toast.success(
-        `Order ${highlightedOrderNumber} confirmed`,
-        highlightedOrder?.paymentProvider === "sandbox_test"
-          ? "Order captured in sandbox evaluation mode."
-          : "Stripe payment verified and production queued. Your VAT receipt is ready.",
-      );
-    } else if (highlightedOrder) {
-      toast.warning(
-        `Awaiting payment confirmation for ${highlightedOrderNumber}`,
-        "We have not yet received verified payment confirmation from Stripe.",
-      );
+    if (!checkoutNotice) return;
+    const storage =
+      typeof window !== "undefined" ? window.sessionStorage : null;
+    if (!claimNotificationOnce(checkoutNotice.dedupeKey, notifiedKeysRef.current, storage)) {
+      return;
     }
+
+    if (checkoutNotice.variant === "success") {
+      toast.success(checkoutNotice.title, checkoutNotice.description);
+    } else if (checkoutNotice.variant === "error") {
+      toast.error(checkoutNotice.title, checkoutNotice.description);
+    } else {
+      toast.warning(checkoutNotice.title, checkoutNotice.description);
+    }
+  }, [checkoutNotice, toast]);
+
+  // While a returned checkout session is still pending webhook/API confirmation,
+  // poll boundedly so verified payment updates trigger the confirmation UI smoothly.
+  useEffect(() => {
+    if (
+      !returnedFromCheckout ||
+      paymentCancelled ||
+      !highlightedOrder ||
+      checkoutNotice?.kind !== "pending"
+    ) {
+      return;
+    }
+
+    let attempts = 0;
+    const interval = window.setInterval(() => {
+      attempts += 1;
+      router.refresh();
+      if (attempts >= 8) {
+        window.clearInterval(interval);
+      }
+    }, 2500);
+
+    return () => window.clearInterval(interval);
   }, [
     returnedFromCheckout,
-    highlightedOrderNumber,
     paymentCancelled,
-    isVerifiedPaid,
     highlightedOrder,
-    toast,
+    checkoutNotice?.kind,
+    router,
   ]);
 
   const filtered = useMemo(() => {
@@ -112,43 +166,31 @@ export function CustomerOrdersTable({
 
   return (
     <>
-      {highlightedOrderNumber && (paymentCancelled || (returnedFromCheckout && highlightedOrder)) && (
+      {checkoutNotice && (
         <div
-          role="status"
+          role={checkoutNotice.variant === "error" ? "alert" : "status"}
           className={`mb-6 flex items-start gap-3 rounded-xl border px-4 py-3 text-sm ${
-            paymentCancelled || !isVerifiedPaid
-              ? "border-amber-200 bg-amber-50 text-amber-900"
-              : "border-emerald-200 bg-emerald-50 text-emerald-900"
+            checkoutNotice.variant === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+              : checkoutNotice.variant === "error"
+                ? "border-red-200 bg-red-50 text-red-900"
+                : "border-amber-200 bg-amber-50 text-amber-900"
           }`}
         >
-          {paymentCancelled || !isVerifiedPaid ? (
-            <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-          ) : (
+          {checkoutNotice.kind === "paid" ? (
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+          ) : checkoutNotice.kind === "failed" ||
+            checkoutNotice.kind === "verification_error" ? (
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+          ) : checkoutNotice.kind === "pending" ? (
+            <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          ) : (
+            <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
           )}
-          <p>
-            {paymentCancelled ? (
-              <>
-                Payment for <strong>{highlightedOrderNumber}</strong> was cancelled. No charge
-                was made.
-              </>
-            ) : isVerifiedPaid ? (
-              <>
-                Order <strong>{highlightedOrderNumber}</strong> is paid and confirmed. Your VAT
-                receipt is available from the invoice link below.
-              </>
-            ) : highlightedOrder?.paymentStatus === "failed" ? (
-              <>
-                Payment for <strong>{highlightedOrderNumber}</strong> did not succeed. Production
-                has not started.
-              </>
-            ) : (
-              <>
-                Order <strong>{highlightedOrderNumber}</strong> is awaiting verified Stripe payment
-                confirmation. Production will start automatically once payment settles.
-              </>
-            )}
-          </p>
+          <div>
+            <p className="font-semibold">{checkoutNotice.title}</p>
+            <p className="mt-0.5">{checkoutNotice.bannerText}</p>
+          </div>
         </div>
       )}
 

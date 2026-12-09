@@ -729,4 +729,225 @@ describe("Passwordless Email OTP Authentication", () => {
     const session = await getCurrentSession();
     expect(session).toBeNull();
   });
+
+  it("preserves leading zeros as strings when generating and verifying a 6-digit OTP", async () => {
+    const prevResendKey = process.env.RESEND_API_KEY;
+    process.env.RESEND_API_KEY = "re_test_key";
+    try {
+      mockProfileRow = {
+        id: "lead-zero-user",
+        email: "customer@example.com",
+        full_name: "Zero Test",
+        role: "customer",
+        account_status: "active",
+      };
+      signInWithOtpMock.mockResolvedValueOnce({
+        data: { user: null, session: null },
+        error: {
+          status: 429,
+          code: "over_email_send_rate_limit",
+          message: "Email rate limit exceeded",
+        },
+      });
+      generateLinkMock.mockResolvedValueOnce({
+        data: { properties: { email_otp: "007123" } },
+        error: null,
+      });
+      sendTransactionalEmailMock.mockResolvedValueOnce({
+        delivered: true,
+        provider: "resend",
+        messageId: "msg-leading-zero",
+      });
+
+      const sendRes = await sendOtpPOST(
+        new Request("http://localhost:3000/api/auth/otp/send", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-forwarded-for": "10.0.2.40" },
+          body: JSON.stringify({ email: "customer@example.com" }),
+        }),
+      );
+      expect(sendRes.status).toBe(200);
+      expect(sendTransactionalEmailMock).toHaveBeenCalledTimes(1);
+      const emailArg = sendTransactionalEmailMock.mock.calls[0]?.[0] as {
+        text?: string;
+        html?: string;
+      };
+      expect(emailArg.text).toContain("007123");
+      expect(emailArg.html).toContain("007123");
+
+      verifyOtpMock.mockResolvedValueOnce({
+        data: {
+          user: {
+            id: "lead-zero-user",
+            email: "customer@example.com",
+            email_confirmed_at: "2026-12-08T10:00:00Z",
+          },
+          session: {
+            access_token: "tok-zero",
+            user: { id: "lead-zero-user", email: "customer@example.com" },
+          },
+        },
+        error: null,
+      });
+
+      const verifyRes = await verifyOtpPOST(
+        new Request("http://localhost:3000/api/auth/otp/verify", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-forwarded-for": "10.0.2.41" },
+          body: JSON.stringify({ email: "customer@example.com", token: "007123" }),
+        }),
+      );
+      expect(verifyRes.status).toBe(200);
+      expect(verifyOtpMock).toHaveBeenCalledWith({
+        email: "customer@example.com",
+        token: "007123",
+        type: "email",
+      });
+    } finally {
+      if (prevResendKey === undefined) {
+        delete process.env.RESEND_API_KEY;
+      } else {
+        process.env.RESEND_API_KEY = prevResendKey;
+      }
+    }
+  });
+
+  it("fails closed without emailing or starting cooldown if Supabase generates an 8-digit OTP", async () => {
+    const prevResendKey = process.env.RESEND_API_KEY;
+    process.env.RESEND_API_KEY = "re_test_key";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      signInWithOtpMock.mockResolvedValueOnce({
+        data: { user: null, session: null },
+        error: {
+          status: 429,
+          code: "over_email_send_rate_limit",
+          message: "Email rate limit exceeded",
+        },
+      });
+      generateLinkMock.mockResolvedValueOnce({
+        data: { properties: { email_otp: "19462378" } },
+        error: null,
+      });
+
+      const mismatchRes = await sendOtpPOST(
+        new Request("http://localhost:3000/api/auth/otp/send", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-forwarded-for": "10.0.2.42" },
+          body: JSON.stringify({ email: "customer@example.com" }),
+        }),
+      );
+      const mismatchBody = await mismatchRes.json();
+
+      expect(mismatchRes.status).toBe(500);
+      expect(mismatchBody.error).toContain("6 digits");
+      expect(mismatchBody.error).toContain("8-digit");
+      expect(mismatchBody.error).toContain("Email OTP Length");
+      expect(sendTransactionalEmailMock).not.toHaveBeenCalled();
+
+      // Ensure failed length check did not lock out the 60s resend cooldown.
+      vi.advanceTimersByTime(1_000);
+      signInWithOtpMock.mockResolvedValueOnce({ data: { user: null, session: null }, error: null });
+      const retryRes = await sendOtpPOST(
+        new Request("http://localhost:3000/api/auth/otp/send", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-forwarded-for": "10.0.2.43" },
+          body: JSON.stringify({ email: "customer@example.com" }),
+        }),
+      );
+      expect(retryRes.status).toBe(200);
+    } finally {
+      if (prevResendKey === undefined) {
+        delete process.env.RESEND_API_KEY;
+      } else {
+        process.env.RESEND_API_KEY = prevResendKey;
+      }
+    }
+  });
+
+  it("rejects 8-digit and 5-digit OTP submissions before calling Supabase verifyOtp", async () => {
+    for (const badToken of ["19462378", "12345"]) {
+      const res = await verifyOtpPOST(
+        new Request("http://localhost:3000/api/auth/otp/verify", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-forwarded-for": "10.0.2.44" },
+          body: JSON.stringify({ email: "customer@example.com", token: badToken }),
+        }),
+      );
+      expect(res.status).toBe(400);
+    }
+    expect(verifyOtpMock).not.toHaveBeenCalled();
+  });
+
+  it("handles resend OTP by replacing prior expired OTP with the newest 6-digit code", async () => {
+    mockProfileRow = {
+      id: "resend-user",
+      email: "customer@example.com",
+      full_name: "Resend User",
+      role: "customer",
+      account_status: "active",
+    };
+
+    signInWithOtpMock.mockResolvedValueOnce({ data: { user: null, session: null }, error: null });
+    const firstSend = await sendOtpPOST(
+      new Request("http://localhost:3000/api/auth/otp/send", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "10.0.2.45" },
+        body: JSON.stringify({ email: "customer@example.com" }),
+      }),
+    );
+    expect(firstSend.status).toBe(200);
+
+    vi.advanceTimersByTime(61_000);
+    signInWithOtpMock.mockResolvedValueOnce({ data: { user: null, session: null }, error: null });
+    const resend = await sendOtpPOST(
+      new Request("http://localhost:3000/api/auth/otp/send", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "10.0.2.46" },
+        body: JSON.stringify({ email: "customer@example.com" }),
+      }),
+    );
+    expect(resend.status).toBe(200);
+
+    verifyOtpMock.mockResolvedValueOnce({
+      data: { user: null, session: null },
+      error: { message: "Token has expired or is invalid" },
+    });
+    const staleVerify = await verifyOtpPOST(
+      new Request("http://localhost:3000/api/auth/otp/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "10.0.2.47" },
+        body: JSON.stringify({ email: "customer@example.com", token: "112233" }),
+      }),
+    );
+    expect(staleVerify.status).toBe(400);
+
+    verifyOtpMock.mockResolvedValueOnce({
+      data: {
+        user: {
+          id: "resend-user",
+          email: "customer@example.com",
+          email_confirmed_at: "2026-12-08T10:00:00Z",
+        },
+        session: {
+          access_token: "tok-new",
+          user: { id: "resend-user", email: "customer@example.com" },
+        },
+      },
+      error: null,
+    });
+    const freshVerify = await verifyOtpPOST(
+      new Request("http://localhost:3000/api/auth/otp/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "10.0.2.48" },
+        body: JSON.stringify({ email: "customer@example.com", token: "090412" }),
+      }),
+    );
+    expect(freshVerify.status).toBe(200);
+    expect(verifyOtpMock).toHaveBeenLastCalledWith({
+      email: "customer@example.com",
+      token: "090412",
+      type: "email",
+    });
+  });
 });

@@ -5,9 +5,14 @@ import { requireAuthenticatedUser } from "@/lib/auth/session";
 import { buildLoginRedirectUrl } from "@/lib/auth/redirect-url";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getAllConfigurationBundles } from "@/lib/services/pricing-catalogue";
-import { calculateConfigurationPrice } from "@/lib/domain/pricing";
+import {
+  calculateConfigurationPrice,
+  validateConfigurationDimensions,
+} from "@/lib/domain/pricing";
+import { resolveOrientationFromDimensions } from "@/lib/domain/orientation";
 import { CheckoutView } from "@/components/checkout/CheckoutView";
 import { CheckoutSkeleton } from "@/components/ui/Skeleton";
+import type { Orientation } from "@/types/domain";
 
 function buildCheckoutPath(params: {
   designId?: string;
@@ -16,6 +21,7 @@ function buildCheckoutPath(params: {
   mat?: string;
   w?: string;
   h?: string;
+  ori?: string;
   cancelled?: string;
 }): string {
   const query = new URLSearchParams();
@@ -25,6 +31,7 @@ function buildCheckoutPath(params: {
   if (params.mat) query.set("mat", params.mat);
   if (params.w) query.set("w", params.w);
   if (params.h) query.set("h", params.h);
+  if (params.ori) query.set("ori", params.ori);
   if (params.cancelled) query.set("cancelled", params.cancelled);
   const qs = query.toString();
   return qs ? `/checkout?${qs}` : "/checkout";
@@ -40,6 +47,7 @@ async function CheckoutContent({
     mat?: string;
     w?: string;
     h?: string;
+    ori?: string;
     cancelled?: string;
   }>;
 }) {
@@ -105,16 +113,65 @@ async function CheckoutContent({
   }
 
   const bundle = bundles.find((b) => b.product.id === design.product_id) ?? bundles[0];
+  const schema = bundle.product.parameterSchema;
   const snap = (design.configuration_snapshot ?? {}) as Record<string, unknown>;
-  const widthMm = Number(params.w ?? snap.widthMm ?? bundle.product.parameterSchema.defaultWidthMm);
-  const heightMm = Number(params.h ?? snap.heightMm ?? bundle.product.parameterSchema.defaultHeightMm);
-  const quantity = Number(params.qty ?? snap.quantity ?? bundle.product.parameterSchema.minQuantity);
-  const materialCode = String(params.mat ?? snap.materialCode ?? bundle.materials[0]?.code ?? "std");
+
+  const rawWidth =
+    params.w !== undefined ? Number(params.w) : Number(snap.widthMm ?? schema.defaultWidthMm);
+  const rawHeight =
+    params.h !== undefined ? Number(params.h) : Number(snap.heightMm ?? schema.defaultHeightMm);
+  const rawQty =
+    params.qty !== undefined ? Number(params.qty) : Number(snap.quantity ?? schema.minQuantity);
+
+  const widthMm = Number.isFinite(rawWidth) ? rawWidth : Number.NaN;
+  const heightMm = Number.isFinite(rawHeight) ? rawHeight : Number.NaN;
+  const quantity = Number.isFinite(rawQty) ? rawQty : Number.NaN;
+
+  const dimValidation = validateConfigurationDimensions(
+    schema,
+    widthMm,
+    heightMm,
+    quantity,
+  );
+  if (!dimValidation.valid) {
+    return (
+      <div className="rounded-lg border border-red-200 bg-red-50 p-8 text-center">
+        <h2 className="text-lg font-semibold text-red-950">
+          Invalid Configuration Parameters
+        </h2>
+        <p className="mt-2 text-sm text-red-900">{dimValidation.error}</p>
+        <Link
+          href={`/designer?designId=${design.id}`}
+          className="mt-5 inline-flex rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white"
+        >
+          Return to Designer
+        </Link>
+      </div>
+    );
+  }
+
+  const materialCode = String(
+    params.mat ?? snap.materialCode ?? bundle.materials[0]?.code ?? "std",
+  );
   const material =
     bundle.materials.find((m) => m.code === materialCode) ?? bundle.materials[0];
+  const requestedOri =
+    params.ori === "portrait" || params.ori === "landscape" || params.ori === "square"
+      ? (params.ori as Orientation)
+      : snap.orientation === "portrait" ||
+          snap.orientation === "landscape" ||
+          snap.orientation === "square"
+        ? (snap.orientation as Orientation)
+        : undefined;
+  const orientation = resolveOrientationFromDimensions(
+    widthMm,
+    heightMm,
+    schema.allowedOrientations,
+    requestedOri,
+  );
 
   const breakdown = calculateConfigurationPrice({
-    parameterSchema: bundle.product.parameterSchema,
+    parameterSchema: schema,
     pricingRule: bundle.pricingRule,
     discountTiers: bundle.discountTiers,
     materialMultiplier: material?.costMultiplier ?? 1,
@@ -135,6 +192,7 @@ async function CheckoutContent({
       materialCode={material?.code ?? "std"}
       widthMm={widthMm}
       heightMm={heightMm}
+      orientation={orientation}
       breakdown={breakdown}
       customerName={session.profile.fullName ?? session.email}
       customerEmail={session.email}
@@ -151,6 +209,7 @@ export default function CheckoutPage(props: {
     mat?: string;
     w?: string;
     h?: string;
+    ori?: string;
     cancelled?: string;
   }>;
 }) {

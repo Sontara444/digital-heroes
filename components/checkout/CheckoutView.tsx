@@ -1,10 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, CreditCard, Loader2, ShieldCheck } from "lucide-react";
+import { Check, CreditCard, Loader2, ShieldCheck, XCircle } from "lucide-react";
 import { formatCurrency } from "@/lib/domain/pricing";
-import type { PriceBreakdown } from "@/types/domain";
+import {
+  claimNotificationOnce,
+  clearNotificationClaim,
+} from "@/lib/domain/checkout-notification";
+import type { Orientation, PriceBreakdown } from "@/types/domain";
 import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/components/ui/ToastProvider";
 
@@ -19,6 +23,7 @@ interface CheckoutViewProps {
   materialCode: string;
   widthMm: number;
   heightMm: number;
+  orientation?: Orientation;
   breakdown: PriceBreakdown;
   customerName: string;
   customerEmail: string;
@@ -39,6 +44,7 @@ export function CheckoutView({
   materialCode,
   widthMm,
   heightMm,
+  orientation,
   breakdown,
   customerName,
   customerEmail,
@@ -46,6 +52,8 @@ export function CheckoutView({
 }: CheckoutViewProps) {
   const router = useRouter();
   const toast = useToast();
+  const cancelledToastSeenRef = useRef<Set<string>>(new Set());
+  const cancelledNoticeKey = `checkout-cancelled:${designId}:${proofId}`;
   const [fullName, setFullName] = useState(customerName);
   const [company, setCompany] = useState("");
   const [line1, setLine1] = useState("14 Studio Industrial Way");
@@ -56,17 +64,23 @@ export function CheckoutView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    if (paymentCancelled) {
+    if (!paymentCancelled) return;
+    const storage =
+      typeof window !== "undefined" ? window.sessionStorage : null;
+    if (claimNotificationOnce(cancelledNoticeKey, cancelledToastSeenRef.current, storage)) {
       toast.warning(
         "Payment cancelled",
         "Your checkout session was cancelled. No charge was made.",
       );
     }
-  }, [paymentCancelled, toast]);
+  }, [paymentCancelled, cancelledNoticeKey, toast]);
 
   async function handleCheckout(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
+    const storage =
+      typeof window !== "undefined" ? window.sessionStorage : null;
+    clearNotificationClaim(cancelledNoticeKey, cancelledToastSeenRef.current, storage);
     setSubmitting(true);
     try {
       const res = await fetch("/api/checkout", {
@@ -79,6 +93,7 @@ export function CheckoutView({
           widthMm,
           heightMm,
           quantity: breakdown.quantity,
+          expectedTotalIncVat: breakdown.totalIncVat,
           shippingAddress: {
             fullName,
             company,
@@ -133,6 +148,21 @@ export function CheckoutView({
 
   return (
     <div className="space-y-6">
+      {paymentCancelled && (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <div>
+            <p className="font-semibold">Payment cancelled</p>
+            <p className="mt-0.5">
+              Your Stripe checkout session was cancelled and no charge was made. Review your details and try again when ready.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Progress indicator */}
       <ol className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-medium text-slate-600">
         <li className="inline-flex items-center gap-1.5 text-emerald-700">
@@ -293,6 +323,7 @@ export function CheckoutView({
             <h3 className="text-base font-semibold text-slate-900">{designTitle}</h3>
             <p className="mt-0.5 text-xs text-slate-600">
               {productName} · {materialName} · {widthMm}×{heightMm} mm
+              {orientation ? ` · ${orientation}` : ""}
             </p>
 
             <div
@@ -304,6 +335,12 @@ export function CheckoutView({
               <div className="flex justify-between text-slate-600">
                 <dt>Quantity</dt>
                 <dd className="font-medium text-slate-900">{breakdown.quantity} units</dd>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <dt>Per unit (inc. VAT)</dt>
+                <dd className="font-medium text-slate-900 tabular-nums">
+                  {formatCurrency(breakdown.unitPriceIncVat)}
+                </dd>
               </div>
               {breakdown.discountPercent > 0 && (
                 <div className="flex justify-between text-emerald-700">
