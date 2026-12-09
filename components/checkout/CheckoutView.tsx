@@ -123,8 +123,11 @@ export function CheckoutView({
         return;
       }
 
-      if (data.mode === "stripe") {
-        const msg = "Stripe Checkout URL missing. No payment was initiated.";
+      if (data.mode !== "sandbox_test") {
+        const msg =
+          data.mode === "stripe"
+            ? "Stripe Checkout URL missing. No payment was initiated."
+            : "Unexpected checkout response: Stripe Checkout URL missing. No payment was confirmed.";
         setErrorMsg(msg);
         toast.error("Checkout incomplete", msg);
         return;

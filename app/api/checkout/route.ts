@@ -3,6 +3,7 @@ import { z } from "zod";
 import { dimensionMm, materialCode, orderQuantity, shippingAddressSchema } from "@/lib/validation/order-inputs";
 import { getAuthorizedApiSession } from "@/lib/auth/session";
 import { RATE_LIMITS, enforceRateLimit } from "@/lib/security/rate-limit";
+import { resolveAppOrigin } from "@/lib/auth/redirect-url";
 import { placeOrder } from "@/lib/services/checkout";
 
 const checkoutSchema = z.object({
@@ -45,7 +46,7 @@ export async function POST(request: Request) {
 
     const result = await placeOrder({
       session,
-      origin: new URL(request.url).origin,
+      origin: resolveAppOrigin(request),
       input: parsed.data,
     });
 

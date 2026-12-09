@@ -52,13 +52,65 @@ export type PlaceOrderResult =
 export type StripeExecutionMode = "live" | "test" | "sandbox";
 
 /**
+ * Trims surrounding whitespace and strips a single matching pair of wrapping
+ * quotes (`"..."` or `'...'`) from environment secret strings.
+ */
+export function normalizeEnvSecret(raw?: string | null): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    const unwrapped = trimmed.slice(1, -1).trim();
+    return unwrapped || undefined;
+  }
+
+  return trimmed;
+}
+
+/**
+ * Returns true when running on a deployed Vercel/production runtime where silent
+ * sandbox payment capture must never run without verified Stripe checkout.
+ */
+export function isDeployedRuntime(): boolean {
+  if (process.env.VERCEL === "1" || Boolean(process.env.VERCEL_ENV?.trim())) {
+    return true;
+  }
+  return (
+    process.env.NODE_ENV === "production" &&
+    process.env.STRIPE_ALLOW_SANDBOX_FALLBACK !== "true"
+  );
+}
+
+/**
+ * Returns an actionable, non-secret configuration diagnostic message explaining
+ * why Stripe Checkout could not be initialized.
+ */
+export function describeStripeConfigurationIssue(rawKey?: string | null): string {
+  const normalized = normalizeEnvSecret(rawKey);
+  if (!normalized) {
+    return "Stripe Checkout is not configured on this deployment (STRIPE_SECRET_KEY is missing or empty). Orders cannot be confirmed without Stripe verification.";
+  }
+  if (normalized.startsWith("rk_")) {
+    return "Stripe Checkout is misconfigured: STRIPE_SECRET_KEY uses a restricted key prefix (rk_) instead of a standard Stripe secret key (sk_test_... or sk_live_...).";
+  }
+  if (normalized.startsWith("pk_")) {
+    return "Stripe Checkout is misconfigured: STRIPE_SECRET_KEY is set to a publishable key instead of a secret key (sk_test_... or sk_live_...).";
+  }
+  return "Stripe Checkout is misconfigured: STRIPE_SECRET_KEY must start with sk_test_ or sk_live_.";
+}
+
+/**
  * Classifies the configured Stripe secret key into an explicit execution mode:
  * - `"live"`: strictly requires an `sk_live_` key (real charges)
  * - `"test"`: requires an `sk_test_` key (Stripe Hosted Checkout in Test Mode)
  * - `"sandbox"`: fallback when no valid Stripe secret key is configured
  */
 export function resolveStripeMode(stripeKey?: string | null): StripeExecutionMode {
-  const normalized = stripeKey?.trim();
+  const normalized = normalizeEnvSecret(stripeKey);
   if (!normalized) return "sandbox";
   if (normalized.startsWith("sk_live_")) return "live";
   if (normalized.startsWith("sk_test_")) return "test";
@@ -208,11 +260,19 @@ export async function placeOrder(options: {
   });
 
   // 4. Create order
-  const stripeKey = process.env.STRIPE_SECRET_KEY?.trim();
+  const stripeKey = normalizeEnvSecret(process.env.STRIPE_SECRET_KEY);
   const stripeMode = resolveStripeMode(stripeKey);
   const isLiveStripe = stripeMode === "live";
   const isTestStripe = stripeMode === "test";
   const useStripeCheckout = isLiveStripe || isTestStripe;
+
+  if (!useStripeCheckout && isDeployedRuntime()) {
+    return {
+      ok: false,
+      status: 503,
+      error: describeStripeConfigurationIssue(process.env.STRIPE_SECRET_KEY),
+    };
+  }
 
   const { data: order, error: orderErr } = await admin
     .from("orders")

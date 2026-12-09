@@ -1,6 +1,6 @@
 import Stripe from "stripe";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { resolveStripeMode } from "@/lib/services/checkout";
+import { normalizeEnvSecret, resolveStripeMode } from "@/lib/services/checkout";
 import { executeServerPrintJob } from "@/lib/services/print-engine";
 import { escapeHtml, sendTransactionalEmail } from "@/lib/services/email";
 import type { DesignDocumentState, PipelineStage } from "@/types/domain";
@@ -402,7 +402,8 @@ export async function verifyStripeCheckoutReturn(options: {
   status: "paid" | "unpaid" | "mismatch" | "unavailable" | "error";
   orderNumber?: string;
 }> {
-  const { sessionId, userId, orderNumber, stripeKey } = options;
+  const { sessionId, userId, orderNumber } = options;
+  const stripeKey = normalizeEnvSecret(options.stripeKey);
   if (!sessionId || !sessionId.startsWith("cs_")) {
     return { verified: false, status: "mismatch" };
   }
@@ -437,7 +438,7 @@ export async function verifyStripeCheckoutReturn(options: {
       return { verified: true, status: "paid", orderNumber: order.order_number };
     }
 
-    const stripe = new Stripe(stripeKey.trim());
+    const stripe = new Stripe(stripeKey);
     const session = await stripe.checkout.sessions.retrieve(sessionId);
 
     const expectsLive = stripeMode === "live";

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getAuthorizedApiSession } from "@/lib/auth/session";
 import { RATE_LIMITS, enforceRateLimit } from "@/lib/security/rate-limit";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { resolveAppOrigin } from "@/lib/auth/redirect-url";
 import { placeOrder, type ShippingAddress } from "@/lib/services/checkout";
 
 /**
@@ -69,7 +70,7 @@ export async function POST(
 
     const result = await placeOrder({
       session,
-      origin: new URL(request.url).origin,
+      origin: resolveAppOrigin(request),
       input: {
         designId: sourceItem.saved_design_id,
         proofId: sourceItem.active_proof_id,

@@ -147,8 +147,15 @@ export function CustomerOrdersTable({
         return;
       }
       // Reorders are paid like any other order: hand off to Stripe Checkout.
-      if (data.mode === "stripe" && data.checkoutUrl) {
+      if (data.checkoutUrl) {
         window.location.assign(data.checkoutUrl);
+        return;
+      }
+      if (data.mode !== "sandbox_test") {
+        toast.error(
+          "Checkout incomplete",
+          "Stripe Checkout URL missing. No payment was initiated.",
+        );
         return;
       }
       setReorderTarget(null);

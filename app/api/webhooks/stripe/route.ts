@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import Stripe from "stripe";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { normalizeEnvSecret } from "@/lib/services/checkout";
 import { handleStripeWebhookEvent } from "@/lib/services/stripe-webhook";
 
 /**
@@ -10,8 +11,8 @@ import { handleStripeWebhookEvent } from "@/lib/services/stripe-webhook";
  * payment/order statuses on failed or expired checkout sessions.
  */
 export async function POST(request: Request) {
-  const stripeKey = process.env.STRIPE_SECRET_KEY;
-  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+  const stripeKey = normalizeEnvSecret(process.env.STRIPE_SECRET_KEY);
+  const webhookSecret = normalizeEnvSecret(process.env.STRIPE_WEBHOOK_SECRET);
 
   if (!stripeKey || !webhookSecret) {
     return NextResponse.json(
@@ -42,8 +43,8 @@ export async function POST(request: Request) {
   }
 
   if (typeof event.livemode === "boolean") {
-    const expectsLive = stripeKey.trim().startsWith("sk_live_");
-    const expectsTest = stripeKey.trim().startsWith("sk_test_");
+    const expectsLive = stripeKey.startsWith("sk_live_");
+    const expectsTest = stripeKey.startsWith("sk_test_");
     if ((expectsTest && event.livemode) || (expectsLive && !event.livemode)) {
       return NextResponse.json(
         { error: "Stripe event livemode does not match configured API key mode." },
