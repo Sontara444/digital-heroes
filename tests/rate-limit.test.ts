@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MemoryRateLimitStore,
+  checkCooldown,
   enforceRateLimit,
   getClientIp,
+  markCooldown,
   resetRateLimitStore,
 } from "@/lib/security/rate-limit";
 import { isOwnedStoragePath, rejectOversizedBody } from "@/lib/security/request-guards";
@@ -122,6 +124,34 @@ describe("MemoryRateLimitStore", () => {
     const store = new MemoryRateLimitStore(100);
     for (let i = 0; i < 500; i++) store.consume(`k${i}`, 5, 60_000, 1);
     expect(store.size).toBeLessThanOrEqual(100);
+  });
+
+  it("refills limit=1 bucket reliably at exact windowMs without IEEE-754 drift", () => {
+    const store = new MemoryRateLimitStore();
+    expect(store.consume("k", 1, 60_000, 0).allowed).toBe(true);
+    expect(store.consume("k", 1, 60_000, 1234).allowed).toBe(false);
+    expect(store.consume("k", 1, 60_000, 31_777).allowed).toBe(false);
+    expect(store.consume("k", 1, 60_000, 60_000).allowed).toBe(true);
+  });
+});
+
+describe("non-consuming cooldown tracker", () => {
+  beforeEach(() => resetRateLimitStore());
+
+  it("counts down accurately without extending expiry and unlocks cleanly at expiry", () => {
+    markCooldown("otp:a@example.com", 60_000, 1_000);
+    expect(checkCooldown("otp:a@example.com", 2_000)).toMatchObject({
+      active: true,
+      retryAfterSeconds: 59,
+    });
+    expect(checkCooldown("otp:a@example.com", 45_500)).toMatchObject({
+      active: true,
+      retryAfterSeconds: 16,
+    });
+    expect(checkCooldown("otp:a@example.com", 61_000)).toMatchObject({
+      active: false,
+      retryAfterSeconds: 0,
+    });
   });
 });
 

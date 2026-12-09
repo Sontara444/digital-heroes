@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  clearConflictingSession,
+  resolveVerifiedLoginSession,
+} from "@/lib/auth/login-session";
 import { RATE_LIMITS, enforceRateLimit } from "@/lib/security/rate-limit";
 import { logUnexpectedAuthError, toSafeAuthError } from "@/lib/security/auth-errors";
 
@@ -35,6 +38,8 @@ export async function POST(request: Request) {
     const { password } = parsed.data;
 
     const supabase = await createSupabaseServerClient();
+    await clearConflictingSession(supabase, email);
+
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
@@ -59,83 +64,29 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!data.user.email_confirmed_at) {
-      await supabase.auth.signOut();
+    const resolved = await resolveVerifiedLoginSession({
+      supabase,
+      user: data.user,
+      expectedEmail: email,
+      allowPendingPromotion: true,
+      autoCreateMissingProfile: true,
+    });
+
+    if (!resolved.ok) {
       return NextResponse.json(
         {
-          error: "Please confirm your email address before signing in.",
-          requiresEmailVerification: true,
+          error: resolved.error,
+          ...(resolved.requiresEmailVerification ? { requiresEmailVerification: true } : {}),
         },
-        { status: 403 },
+        { status: resolved.status },
       );
     }
-
-    const admin = createSupabaseAdminClient();
-    let { data: profile } = await admin
-      .from("profiles")
-      .select("id, role, account_status")
-      .eq("id", data.user.id)
-      .single<{
-        id: string;
-        role: "customer" | "admin";
-        account_status: "active" | "suspended" | "pending";
-      }>();
-
-    // Auto-heal missing profile (e.g., if user was manually added in Supabase Auth UI)
-    if (!profile) {
-      const fullName =
-        typeof data.user.user_metadata?.full_name === "string"
-          ? data.user.user_metadata.full_name
-          : null;
-      const { data: inserted } = await admin
-        .from("profiles")
-        .upsert(
-          {
-            id: data.user.id,
-            email: data.user.email ?? email,
-            full_name: fullName,
-            role: "customer",
-            account_status: "active",
-          },
-          { onConflict: "id" },
-        )
-        .select("id, role, account_status")
-        .single<{
-          id: string;
-          role: "customer" | "admin";
-          account_status: "active" | "suspended" | "pending";
-        }>();
-      profile = inserted ?? null;
-    } else if (profile.account_status === "pending") {
-      // Promote verified accounts verified out-of-band (e.g. another browser/device) to active.
-      const { data: activated } = await admin
-        .from("profiles")
-        .update({ account_status: "active" })
-        .eq("id", data.user.id)
-        .eq("account_status", "pending")
-        .select("id, role, account_status")
-        .single<{
-          id: string;
-          role: "customer" | "admin";
-          account_status: "active" | "suspended" | "pending";
-        }>();
-      if (activated) profile = activated;
-    }
-
-    if (profile?.account_status === "suspended") {
-      await supabase.auth.signOut();
-      return NextResponse.json(
-        { error: "This account has been suspended. Contact support." },
-        { status: 403 },
-      );
-    }
-
-    const destination = profile?.role === "admin" ? "/admin" : "/dashboard";
 
     return NextResponse.json({
       ok: true,
-      role: profile?.role ?? "customer",
-      destination,
+      email: resolved.email,
+      role: resolved.role,
+      destination: resolved.destination,
       emailVerified: true,
     });
   } catch (err) {

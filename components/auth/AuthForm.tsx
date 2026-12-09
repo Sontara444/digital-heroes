@@ -9,7 +9,9 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  KeyRound,
   Loader2,
+  Lock,
   MailCheck,
   RefreshCw,
 } from "lucide-react";
@@ -17,6 +19,7 @@ import {
   buildAuthHrefWithIntent,
   getSafeRedirectPath,
 } from "@/lib/auth/redirect-url";
+import { EmailOtpLoginForm } from "@/components/auth/EmailOtpLoginForm";
 import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/components/ui/ToastProvider";
 
@@ -36,6 +39,8 @@ const signupSchema = loginSchema.extend({
 
 interface AuthFormProps {
   mode: "login" | "signup";
+  activeUserEmail?: string | null;
+  activeDashboardHref?: string;
 }
 
 const INPUT_CLASS =
@@ -135,11 +140,20 @@ function getCallbackNotice(
   return null;
 }
 
-export function AuthForm({ mode }: AuthFormProps) {
+export function AuthForm({
+  mode,
+  activeUserEmail = null,
+  activeDashboardHref = "/dashboard",
+}: AuthFormProps) {
   const searchParams = useSearchParams();
   const toast = useToast();
   const isSignup = mode === "signup";
 
+  const [loginMethod, setLoginMethod] = useState<"otp" | "password">("otp");
+  const [currentSessionEmail, setCurrentSessionEmail] = useState<string | null>(
+    activeUserEmail,
+  );
+  const [signingOutCurrent, setSigningOutCurrent] = useState(false);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -251,6 +265,19 @@ export function AuthForm({ mode }: AuthFormProps) {
         return;
       }
 
+      const submittedEmail = validation.data.email.trim().toLowerCase();
+      if (
+        !isSignup &&
+        payload.email &&
+        payload.email.trim().toLowerCase() !== submittedEmail
+      ) {
+        const mismatchMsg =
+          "Authenticated session email does not match your sign-in email. Please try again.";
+        setErrorMsg(mismatchMsg);
+        toast.error("Session mismatch", mismatchMsg);
+        return;
+      }
+
       toast.success(
         isSignup ? "Account created" : "Welcome back",
         "Redirecting to your workspace...",
@@ -329,9 +356,59 @@ export function AuthForm({ mode }: AuthFormProps) {
   const showResendAction =
     needsVerificationPrompt || Boolean(callbackNotice?.allowResend && !errorMsg);
 
+  function switchLoginMethod(method: "otp" | "password") {
+    setLoginMethod(method);
+    setErrorMsg(null);
+    setNeedsVerificationPrompt(false);
+  }
+
+  async function handleSignOutCurrent() {
+    setSigningOutCurrent(true);
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      setCurrentSessionEmail(null);
+      toast.info("Signed out", "Active session cleared cleanly.");
+    } catch {
+      toast.error("Sign out failed", "Could not clear active session.");
+    } finally {
+      setSigningOutCurrent(false);
+    }
+  }
+
   return (
     <div className="w-full">
-      <div className="mb-8">
+      {!isSignup && currentSessionEmail && (
+        <div
+          role="status"
+          className="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-relaxed text-amber-950"
+        >
+          <p>
+            Currently signed in as{" "}
+            <span className="font-semibold">{currentSessionEmail}</span>. Signing in with
+            another email will replace this session.
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <Link
+              href={activeDashboardHref}
+              className="font-semibold text-amber-900 underline underline-offset-4 hover:opacity-80"
+            >
+              Open dashboard
+            </Link>
+            <button
+              type="button"
+              disabled={signingOutCurrent}
+              onClick={() => void handleSignOutCurrent()}
+              className="font-semibold text-amber-900 underline underline-offset-4 hover:opacity-80 disabled:opacity-60"
+            >
+              {signingOutCurrent ? "Signing out…" : "Sign out"}
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="mb-6">
         <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
           {isSignup ? "Create your account" : "Welcome back"}
         </h1>
@@ -346,6 +423,43 @@ export function AuthForm({ mode }: AuthFormProps) {
           </p>
         )}
       </div>
+
+      {!isSignup && (
+        <div
+          role="tablist"
+          aria-label="Sign-in method"
+          className="mb-6 grid grid-cols-1 gap-1.5 rounded-xl border border-slate-200 bg-slate-100/80 p-1 sm:grid-cols-2"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={loginMethod === "otp"}
+            onClick={() => switchLoginMethod("otp")}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap transition-all ${
+              loginMethod === "otp"
+                ? "bg-white text-slate-900 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <KeyRound className="h-3.5 w-3.5 shrink-0" />
+            <span>Continue with Email OTP</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={loginMethod === "password"}
+            onClick={() => switchLoginMethod("password")}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold whitespace-nowrap transition-all ${
+              loginMethod === "password"
+                ? "bg-white text-slate-900 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <Lock className="h-3.5 w-3.5 shrink-0" />
+            <span>Sign in with Password</span>
+          </button>
+        </div>
+      )}
 
       {callbackNotice && !errorMsg && (
         <div
@@ -411,86 +525,103 @@ export function AuthForm({ mode }: AuthFormProps) {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-        {isSignup && (
+      {!isSignup && loginMethod === "otp" ? (
+        <EmailOtpLoginForm
+          email={email}
+          onEmailChange={setEmail}
+          safeNextParam={safeNextParam}
+          onClearError={() => {
+            setErrorMsg(null);
+            setNeedsVerificationPrompt(false);
+          }}
+          onError={(msg) => setErrorMsg(msg)}
+          onNeedsVerification={(msg) => {
+            setErrorMsg(msg);
+            setNeedsVerificationPrompt(true);
+          }}
+        />
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+          {isSignup && (
+            <div>
+              <label htmlFor="auth-full-name" className={LABEL_CLASS}>
+                Full name
+              </label>
+              <input
+                id="auth-full-name"
+                type="text"
+                autoComplete="name"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Alex Morgan"
+                className={INPUT_CLASS}
+              />
+            </div>
+          )}
+
           <div>
-            <label htmlFor="auth-full-name" className={LABEL_CLASS}>
-              Full name
+            <label htmlFor="auth-email" className={LABEL_CLASS}>
+              Email address
             </label>
             <input
-              id="auth-full-name"
-              type="text"
-              autoComplete="name"
+              id="auth-email"
+              type="email"
+              autoComplete="email"
               required
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Alex Morgan"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@company.com"
               className={INPUT_CLASS}
             />
           </div>
-        )}
 
-        <div>
-          <label htmlFor="auth-email" className={LABEL_CLASS}>
-            Email address
-          </label>
-          <input
-            id="auth-email"
-            type="email"
-            autoComplete="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@company.com"
-            className={INPUT_CLASS}
-          />
-        </div>
-
-        <div>
-          <label htmlFor="auth-password" className={LABEL_CLASS}>
-            Password
-          </label>
-          <div className="relative">
-            <input
-              id="auth-password"
-              type={showPassword ? "text" : "password"}
-              autoComplete={isSignup ? "new-password" : "current-password"}
-              required
-              minLength={8}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={isSignup ? "At least 8 characters" : "Enter your password"}
-              className={`${INPUT_CLASS} pr-10`}
-            />
-            <button
-              type="button"
-              onClick={() => setShowPassword((prev) => !prev)}
-              aria-label={showPassword ? "Hide password" : "Show password"}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-400 transition-colors hover:text-slate-700"
-            >
-              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </button>
+          <div>
+            <label htmlFor="auth-password" className={LABEL_CLASS}>
+              Password
+            </label>
+            <div className="relative">
+              <input
+                id="auth-password"
+                type={showPassword ? "text" : "password"}
+                autoComplete={isSignup ? "new-password" : "current-password"}
+                required
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={isSignup ? "At least 8 characters" : "Enter your password"}
+                className={`${INPUT_CLASS} pr-10`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-400 transition-colors hover:text-slate-700"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+            {isSignup && (
+              <p className="mt-1.5 text-xs text-slate-500">Use 8 or more characters.</p>
+            )}
           </div>
-          {isSignup && (
-            <p className="mt-1.5 text-xs text-slate-500">Use 8 or more characters.</p>
-          )}
-        </div>
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-60"
-        >
-          {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-          {submitting
-            ? isSignup
-              ? "Creating account…"
-              : "Signing in…"
-            : isSignup
-              ? "Create account"
-              : "Sign in"}
-        </button>
-      </form>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-brand-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:opacity-60"
+          >
+            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+            {submitting
+              ? isSignup
+                ? "Creating account…"
+                : "Signing in…"
+              : isSignup
+                ? "Create account"
+                : "Sign in"}
+          </button>
+        </form>
+      )}
 
       <p className="mt-8 text-center text-sm text-slate-500">
         {isSignup ? "Already have an account? " : "New to Digital Heroes? "}

@@ -46,6 +46,10 @@ const KNOWN: Record<string, SafeAuthError> = {
     message: "Too many attempts. Please wait a moment and try again.",
     status: 429,
   },
+  otp_disabled: {
+    message: "No registered account found for this email address. Please sign up first.",
+    status: 404,
+  },
   otp_expired: {
     message: "This verification link has expired or has already been used.",
     status: 400,
@@ -62,12 +66,61 @@ export function toSafeAuthError(
   context: string,
 ): SafeAuthError {
   const code = error?.code ?? "";
+  const msg = (error?.message ?? "").toLowerCase();
+
+  if (
+    context === "otp-verify" &&
+    (code === "otp_expired" ||
+      code === "invalid_credentials" ||
+      msg.includes("expired") ||
+      msg.includes("invalid") ||
+      msg.includes("token"))
+  ) {
+    return {
+      message:
+        "This 6-digit code is invalid, expired, or has already been used. Request a new code below.",
+      status: 400,
+    };
+  }
+
+  if (context === "otp-send") {
+    if (
+      code === "otp_disabled" ||
+      msg.includes("signups not allowed for otp") ||
+      msg.includes("user not found")
+    ) {
+      return KNOWN.otp_disabled;
+    }
+
+    const waitMatch = msg.match(/only request this after (\d+) seconds?/i);
+    if (waitMatch?.[1]) {
+      const secs = Number(waitMatch[1]);
+      return {
+        message: `Please wait ${secs} second${secs === 1 ? "" : "s"} before requesting another login code.`,
+        status: 429,
+      };
+    }
+
+    if (
+      code === "over_email_send_rate_limit" ||
+      msg.includes("email rate limit exceeded")
+    ) {
+      return {
+        message:
+          "Email delivery rate limit reached on Supabase's default mailer (2 emails/hour). Please wait a few minutes, configure Custom SMTP in Supabase Auth, or use Sign in with Password.",
+        status: 429,
+      };
+    }
+  }
+
   if (KNOWN[code]) return KNOWN[code];
 
   // Older Supabase versions omit `code`; fall back to well-known message text.
-  const msg = (error?.message ?? "").toLowerCase();
   if (msg.includes("invalid login credentials")) return KNOWN.invalid_credentials;
   if (msg.includes("email not confirmed")) return KNOWN.email_not_confirmed;
+  if (msg.includes("for security purposes, you can only request this after")) {
+    return KNOWN.over_email_send_rate_limit;
+  }
   if (msg.includes("already") && (msg.includes("registered") || msg.includes("exists"))) {
     return KNOWN.user_already_exists;
   }

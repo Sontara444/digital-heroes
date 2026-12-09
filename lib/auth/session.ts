@@ -73,11 +73,22 @@ export const getCurrentSession = cache(async (): Promise<SessionContext | null> 
     .eq("id", userId)
     .single<ProfileRow>();
 
-  if (profileError || !profileRow) {
+  if (profileError || !profileRow || profileRow.id !== userId) {
     return null;
   }
 
-  const claimEmail = typeof claims?.email === "string" && claims.email ? claims.email : null;
+  const claimEmail =
+    typeof claims?.email === "string" && claims.email.trim()
+      ? claims.email.trim().toLowerCase()
+      : null;
+
+  if (
+    claimEmail &&
+    profileRow.email &&
+    profileRow.email.trim().toLowerCase() !== claimEmail
+  ) {
+    return null;
+  }
 
   return {
     userId,
