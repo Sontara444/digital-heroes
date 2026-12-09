@@ -179,7 +179,11 @@ export interface PriceBreakdown {
 
 export interface CanvasElement {
   id: string;
-  kind: "text" | "logo";
+  kind: "text" | "logo" | "shape";
+  layerName?: string;
+  visible?: boolean;
+  locked?: boolean;
+  opacity?: number;
   placeholderKey?: string;
   text?: string;
   fontFamily?: "sans" | "mono" | "display";
@@ -189,6 +193,13 @@ export interface CanvasElement {
   align?: "left" | "center" | "right";
   logoDataUrl?: string;
   logoStoragePath?: string;
+  naturalAspectRatio?: number;
+  lockAspectRatio?: boolean;
+  shapeType?: "rect" | "circle" | "line";
+  fillColorHex?: string;
+  strokeColorHex?: string;
+  strokeWidthMm?: number;
+  cornerRadiusMm?: number;
   xMm: number;
   yMm: number;
   widthMm: number;

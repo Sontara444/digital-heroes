@@ -1,11 +1,14 @@
 import { cache } from "react";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type { PipelineStage } from "@/types/domain";
+import type { OrderPaymentStatus } from "@/components/ui/StatusBadge";
 
 export interface CustomerOrderSummary {
   id: string;
   orderNumber: string;
   pipelineStage: PipelineStage;
+  paymentStatus: OrderPaymentStatus;
+  paymentProvider: string | null;
   totalIncVat: number;
   subtotalExVat: number;
   vatTotal: number;
@@ -75,7 +78,7 @@ export const getCustomerOrders = cache(
       supabase
         .from("orders")
         .select(
-          "id, order_number, pipeline_stage, subtotal_ex_vat, vat_total, total_inc_vat, created_at, order_items(quantity, configuration_snapshot, product_id), invoices(id)",
+          "id, order_number, pipeline_stage, subtotal_ex_vat, vat_total, total_inc_vat, created_at, order_items(quantity, configuration_snapshot, product_id), invoices(id), payments(status, provider)",
         )
         .eq("user_id", userId)
         .order("created_at", { ascending: false }),
@@ -96,11 +99,24 @@ export const getCustomerOrders = cache(
         ? productMap.get(firstItem.product_id)
         : undefined;
       const invoices = Array.isArray(o.invoices) ? o.invoices : [];
+      const payments = Array.isArray(o.payments)
+        ? (o.payments as Array<{ status?: string; provider?: string }>)
+        : [];
+      const paidRow = payments.find((p) => p.status === "paid");
+      const activePayment = paidRow ?? payments[0];
+      const paymentStatus: OrderPaymentStatus =
+        activePayment?.status === "paid" ||
+        activePayment?.status === "pending" ||
+        activePayment?.status === "failed"
+          ? activePayment.status
+          : "unknown";
 
       return {
         id: o.id,
         orderNumber: o.order_number,
         pipelineStage: o.pipeline_stage as PipelineStage,
+        paymentStatus,
+        paymentProvider: activePayment?.provider ?? null,
         totalIncVat: Number(o.total_inc_vat),
         subtotalExVat: Number(o.subtotal_ex_vat),
         vatTotal: Number(o.vat_total),
@@ -108,7 +124,7 @@ export const getCustomerOrders = cache(
         productName: String(snap.productName ?? product?.name ?? "Custom Print Job"),
         quantity: Number(firstItem?.quantity ?? snap.quantity ?? 1),
         proofVersion: String(snap.proofVersion ?? "v1"),
-        hasInvoice: invoices.length > 0,
+        hasInvoice: invoices.length > 0 && paymentStatus === "paid",
       };
     });
   },

@@ -36,11 +36,28 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const { data: invoice } = await admin
-    .from("invoices")
-    .select("invoice_number, xero_data_shape, issued_at")
-    .eq("order_id", order.id)
-    .single();
+  const [{ data: invoice }, { data: paymentRows }] = await Promise.all([
+    admin
+      .from("invoices")
+      .select("invoice_number, xero_data_shape, issued_at")
+      .eq("order_id", order.id)
+      .single(),
+    admin
+      .from("payments")
+      .select("status")
+      .eq("order_id", order.id),
+  ]);
+
+  const isPaid = (paymentRows ?? []).some((p) => p.status === "paid");
+  if (!isPaid) {
+    return NextResponse.json(
+      {
+        error:
+          "Payment required: VAT invoice & receipt is only available after payment is confirmed.",
+      },
+      { status: 402 },
+    );
+  }
 
   if (!invoice) {
     return NextResponse.json({ error: "Invoice not found." }, { status: 404 });

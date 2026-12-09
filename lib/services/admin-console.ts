@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { PipelineStage } from "@/types/domain";
+import type { OrderPaymentStatus } from "@/components/ui/StatusBadge";
 
 export interface AdminJobRecord {
   id: string;
@@ -10,6 +11,8 @@ export interface AdminJobRecord {
   divisionName: string;
   productName: string;
   pipelineStage: PipelineStage;
+  paymentStatus: OrderPaymentStatus;
+  paymentProvider: string | null;
   filesUnlocked: boolean;
   isArchived: boolean;
   quantity: number;
@@ -62,7 +65,7 @@ export const getAdminJobs = cache(async (): Promise<AdminJobRecord[]> => {
     admin
       .from("orders")
       .select(
-        "id, order_number, user_id, pipeline_stage, subtotal_ex_vat, total_inc_vat, files_unlocked, is_archived, created_at, order_items(quantity, configuration_snapshot, product_id)",
+        "id, order_number, user_id, pipeline_stage, subtotal_ex_vat, total_inc_vat, files_unlocked, is_archived, created_at, order_items(quantity, configuration_snapshot, product_id), payments(status, provider)",
       )
       .order("created_at", { ascending: false }),
     admin.from("profiles").select("id, email, full_name"),
@@ -101,6 +104,17 @@ export const getAdminJobs = cache(async (): Promise<AdminJobRecord[]> => {
       (product ? divisionMap.get(product.division_id) : undefined) ||
       "Print Division";
     const pj = printJobMap.get(o.id);
+    const payments = Array.isArray(o.payments)
+      ? (o.payments as Array<{ status?: string; provider?: string }>)
+      : [];
+    const paidRow = payments.find((p) => p.status === "paid");
+    const activePayment = paidRow ?? payments[0];
+    const paymentStatus: OrderPaymentStatus =
+      activePayment?.status === "paid" ||
+      activePayment?.status === "pending" ||
+      activePayment?.status === "failed"
+        ? activePayment.status
+        : "unknown";
 
     return {
       id: o.id,
@@ -110,6 +124,8 @@ export const getAdminJobs = cache(async (): Promise<AdminJobRecord[]> => {
       divisionName: divName,
       productName: String(snap.productName ?? product?.name ?? "Custom Job"),
       pipelineStage: o.pipeline_stage as PipelineStage,
+      paymentStatus,
+      paymentProvider: activePayment?.provider ?? null,
       filesUnlocked: Boolean(o.files_unlocked),
       isArchived: Boolean(o.is_archived),
       quantity: Number(first?.quantity ?? snap.quantity ?? 1),

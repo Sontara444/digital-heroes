@@ -14,7 +14,7 @@ const ARTWORK_MIME_TYPES: Record<string, string> = {
   ai: "application/postscript",
   png: "image/png",
 };
-const ALLOWED_LOGO_EXTS = new Set(["png", "svg", "jpg", "jpeg"]);
+const ALLOWED_LOGO_EXTS = new Set(["png", "svg", "jpg", "jpeg", "webp"]);
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 // Allows for multipart boundaries and the small `kind` field on top of the file.
 const MAX_REQUEST_BYTES = MAX_UPLOAD_BYTES + 1024 * 1024;
@@ -131,7 +131,7 @@ export async function POST(request: Request) {
     if (kind === "logo") {
       if (!ALLOWED_LOGO_EXTS.has(ext)) {
         return NextResponse.json(
-          { error: "Logos must be PNG, SVG, or JPG." },
+          { error: "Logos must be PNG, JPG, JPEG, SVG, or WebP." },
           { status: 400 },
         );
       }
@@ -141,7 +141,9 @@ export async function POST(request: Request) {
           ? "image/svg+xml"
           : ext === "png"
             ? "image/png"
-            : "image/jpeg";
+            : ext === "webp"
+              ? "image/webp"
+              : "image/jpeg";
 
       const storagePath = `${session.userId}/logos/${Date.now()}_${safeName}`;
       const { error: uploadErr } = await admin.storage
@@ -154,6 +156,36 @@ export async function POST(request: Request) {
           { status: 500 },
         );
       }
+
+      let naturalWidth: number | null = null;
+      let naturalHeight: number | null = null;
+      try {
+        const meta = await sharp(buffer).metadata();
+        if (meta.width && meta.height && meta.width > 0 && meta.height > 0) {
+          naturalWidth = meta.width;
+          naturalHeight = meta.height;
+        }
+      } catch {
+        // Fallback smoothly to viewBox or 1:1 below.
+      }
+      if ((!naturalWidth || !naturalHeight) && ext === "svg") {
+        const svgHead = buffer.toString("utf8", 0, Math.min(buffer.byteLength, 2048));
+        const vbMatch = svgHead.match(
+          /viewBox\s*=\s*["'][\s\d.+-]*[\s,]+[\d.+-]+[\s,]+([\d.]+)[\s,]+([\d.]+)["']/i,
+        );
+        if (vbMatch) {
+          const vbW = Number(vbMatch[1]);
+          const vbH = Number(vbMatch[2]);
+          if (Number.isFinite(vbW) && Number.isFinite(vbH) && vbW > 0 && vbH > 0) {
+            naturalWidth = Math.round(vbW);
+            naturalHeight = Math.round(vbH);
+          }
+        }
+      }
+      const aspectRatio =
+        naturalWidth && naturalHeight
+          ? Number((naturalWidth / naturalHeight).toFixed(4))
+          : 1;
 
       // Generate lightweight preview thumbnail so design JSON never bloats past serverless body limits
       let previewDataUrl: string;
@@ -173,6 +205,9 @@ export async function POST(request: Request) {
         fileSizeBytes: file.size,
         storagePath,
         dataUrl: previewDataUrl,
+        naturalWidth,
+        naturalHeight,
+        aspectRatio,
       });
     }
 

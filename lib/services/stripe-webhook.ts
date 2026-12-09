@@ -1,5 +1,6 @@
-import type Stripe from "stripe";
-import type { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import Stripe from "stripe";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { resolveStripeMode } from "@/lib/services/checkout";
 import { executeServerPrintJob } from "@/lib/services/print-engine";
 import { escapeHtml, sendTransactionalEmail } from "@/lib/services/email";
 import type { DesignDocumentState, PipelineStage } from "@/types/domain";
@@ -168,27 +169,31 @@ async function resolveCustomerEmail(
 async function handlePaidCheckoutSession(options: {
   session: Stripe.Checkout.Session;
   admin: WebhookAdminClient;
-  event: Stripe.Event;
+  event: { id: string; type: string } | null;
   hasEventTable: boolean;
 }): Promise<HandleStripeWebhookResult> {
   const { session, admin, event, hasEventTable } = options;
   const meta = session.metadata ?? {};
+  const eventId = event?.id ?? `return_check:${session.id}`;
+  const eventType = event?.type ?? "checkout.session.retrieve";
 
   // 1. Verify Stripe payment_status === "paid" before marking paid or starting production
   if (session.payment_status !== "paid") {
-    await finalizeWebhookEvent(admin, hasEventTable, event.id, {
-      status: "ignored",
-      gatewayReference: session.id,
-      orderId: meta.order_id ?? null,
-      paymentStatus: session.payment_status ?? null,
-    });
+    if (event) {
+      await finalizeWebhookEvent(admin, hasEventTable, eventId, {
+        status: "ignored",
+        gatewayReference: session.id,
+        orderId: meta.order_id ?? null,
+        paymentStatus: session.payment_status ?? null,
+      });
+    }
 
     return {
       received: true,
       ignored: true,
       status: "awaiting_payment",
-      eventId: event.id,
-      eventType: event.type,
+      eventId,
+      eventType,
     };
   }
 
@@ -200,36 +205,40 @@ async function handlePaidCheckoutSession(options: {
   const resolvedOrderId = meta.order_id ?? existingPayment?.order_id ?? null;
 
   if (!resolvedOrderId) {
-    await finalizeWebhookEvent(admin, hasEventTable, event.id, {
-      status: "ignored",
-      gatewayReference: session.id,
-      paymentStatus: session.payment_status,
-    });
+    if (event) {
+      await finalizeWebhookEvent(admin, hasEventTable, eventId, {
+        status: "ignored",
+        gatewayReference: session.id,
+        paymentStatus: session.payment_status,
+      });
+    }
 
     return {
       received: true,
       ignored: true,
       status: "missing_order_reference",
-      eventId: event.id,
-      eventType: event.type,
+      eventId,
+      eventType,
     };
   }
 
   // 2. Secondary idempotency check (protects against duplicate fulfillment across event types
   //    or when the stripe_webhook_events migration has not yet been applied).
   if (existingPayment?.status === "paid") {
-    await finalizeWebhookEvent(admin, hasEventTable, event.id, {
-      status: "processed",
-      gatewayReference: session.id,
-      orderId: resolvedOrderId,
-      paymentStatus: session.payment_status,
-    });
+    if (event) {
+      await finalizeWebhookEvent(admin, hasEventTable, eventId, {
+        status: "processed",
+        gatewayReference: session.id,
+        orderId: resolvedOrderId,
+        paymentStatus: session.payment_status,
+      });
+    }
 
     return {
       received: true,
       duplicate: true,
-      eventId: event.id,
-      eventType: event.type,
+      eventId,
+      eventType,
     };
   }
 
@@ -248,17 +257,19 @@ async function handlePaidCheckoutSession(options: {
     }
 
     if (!claimedRows || claimedRows.length === 0) {
-      await finalizeWebhookEvent(admin, hasEventTable, event.id, {
-        status: "processed",
-        gatewayReference: session.id,
-        orderId: resolvedOrderId,
-        paymentStatus: session.payment_status,
-      });
+      if (event) {
+        await finalizeWebhookEvent(admin, hasEventTable, eventId, {
+          status: "processed",
+          gatewayReference: session.id,
+          orderId: resolvedOrderId,
+          paymentStatus: session.payment_status,
+        });
+      }
       return {
         received: true,
         duplicate: true,
-        eventId: event.id,
-        eventType: event.type,
+        eventId,
+        eventType,
       };
     }
   }
@@ -358,19 +369,101 @@ async function handlePaidCheckoutSession(options: {
     });
   }
 
-  await finalizeWebhookEvent(admin, hasEventTable, event.id, {
-    status: "processed",
-    gatewayReference: session.id,
-    orderId: resolvedOrderId,
-    paymentStatus: session.payment_status,
-  });
+  if (event) {
+    await finalizeWebhookEvent(admin, hasEventTable, eventId, {
+      status: "processed",
+      gatewayReference: session.id,
+      orderId: resolvedOrderId,
+      paymentStatus: session.payment_status,
+    });
+  }
 
   return {
     received: true,
     status: "paid",
-    eventId: event.id,
-    eventType: event.type,
+    eventId,
+    eventType,
   };
+}
+
+/**
+ * Authoritatively verifies a returning Stripe Hosted Checkout session directly
+ * against Stripe's Checkout Sessions API before unlocking/confirming an order.
+ * Never marks an order paid unless `payment_status === "paid"`, livemode matches,
+ * and session metadata/gateway reference match the caller's own order.
+ */
+export async function verifyStripeCheckoutReturn(options: {
+  sessionId: string;
+  userId: string;
+  orderNumber?: string;
+  stripeKey?: string | null;
+}): Promise<{
+  verified: boolean;
+  status: "paid" | "unpaid" | "mismatch" | "unavailable" | "error";
+  orderNumber?: string;
+}> {
+  const { sessionId, userId, orderNumber, stripeKey } = options;
+  if (!sessionId || !sessionId.startsWith("cs_")) {
+    return { verified: false, status: "mismatch" };
+  }
+
+  const stripeMode = resolveStripeMode(stripeKey);
+  if (stripeMode === "sandbox" || !stripeKey) {
+    return { verified: false, status: "unavailable" };
+  }
+
+  try {
+    const admin = createSupabaseAdminClient();
+    const { data: payment } = await admin
+      .from("payments")
+      .select("id, order_id, status, gateway_reference")
+      .eq("gateway_reference", sessionId)
+      .maybeSingle();
+
+    if (!payment) {
+      return { verified: false, status: "mismatch" };
+    }
+
+    const order = await findOrderById(admin, payment.order_id);
+    if (!order || order.user_id !== userId) {
+      return { verified: false, status: "mismatch" };
+    }
+
+    if (orderNumber && order.order_number !== orderNumber) {
+      return { verified: false, status: "mismatch" };
+    }
+
+    if (payment.status === "paid") {
+      return { verified: true, status: "paid", orderNumber: order.order_number };
+    }
+
+    const stripe = new Stripe(stripeKey.trim());
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+
+    const expectsLive = stripeMode === "live";
+    if (typeof session.livemode === "boolean" && session.livemode !== expectsLive) {
+      return { verified: false, status: "mismatch", orderNumber: order.order_number };
+    }
+
+    if (session.metadata?.order_id && session.metadata.order_id !== order.id) {
+      return { verified: false, status: "mismatch", orderNumber: order.order_number };
+    }
+
+    if (session.payment_status !== "paid") {
+      return { verified: false, status: "unpaid", orderNumber: order.order_number };
+    }
+
+    await handlePaidCheckoutSession({
+      session,
+      admin,
+      event: null,
+      hasEventTable: false,
+    });
+
+    return { verified: true, status: "paid", orderNumber: order.order_number };
+  } catch {
+    return { verified: false, status: "error" };
+  }
 }
 
 async function handleFailedOrExpiredCheckout(options: {

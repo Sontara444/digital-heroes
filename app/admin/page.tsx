@@ -13,7 +13,7 @@ import { getAdminJobs, getAdminUsers } from "@/lib/services/admin-console";
 import { formatCurrency } from "@/lib/domain/pricing";
 import { formatDate } from "@/lib/format";
 import { Card, CardHeader, EmptyState, PageHeader, StatCard, TABLE } from "@/components/ui/Panel";
-import { PIPELINE_STAGES, STAGE_LABEL, StageBadge } from "@/components/ui/StatusBadge";
+import { PIPELINE_STAGES, PaymentStatusBadge, STAGE_LABEL, StageBadge } from "@/components/ui/StatusBadge";
 import { buttonClasses } from "@/components/ui/Button";
 
 export const metadata = { title: "Overview" };
@@ -24,8 +24,9 @@ export default async function AdminOverviewPage(props: PageProps<"/admin">) {
   const [jobs, users] = await Promise.all([getAdminJobs(), getAdminUsers()]);
 
   const active = jobs.filter((j) => !j.isArchived);
-  const revenueInc = jobs.reduce((s, j) => s + j.totalIncVat, 0);
-  const revenueEx = jobs.reduce((s, j) => s + j.subtotalExVat, 0);
+  const paidJobs = jobs.filter((j) => j.paymentStatus === "paid");
+  const revenueInc = paidJobs.reduce((s, j) => s + j.totalIncVat, 0);
+  const revenueEx = paidJobs.reduce((s, j) => s + j.subtotalExVat, 0);
   const filesReady = jobs.filter((j) => j.filesUnlocked).length;
   const customers = users.filter((u) => u.role === "customer").length;
 
@@ -36,7 +37,7 @@ export default async function AdminOverviewPage(props: PageProps<"/admin">) {
   const maxStage = Math.max(1, ...stageCounts.map((s) => s.count));
 
   const byDivision = new Map<string, { orders: number; units: number; revenue: number }>();
-  for (const job of jobs) {
+  for (const job of paidJobs) {
     const row = byDivision.get(job.divisionName) ?? { orders: 0, units: 0, revenue: 0 };
     row.orders += 1;
     row.units += job.quantity;
@@ -80,7 +81,7 @@ export default async function AdminOverviewPage(props: PageProps<"/admin">) {
         <StatCard
           label="Gross revenue"
           value={formatCurrency(revenueInc)}
-          hint="All orders, including VAT"
+          hint={`${paidJobs.length} verified paid orders, inc. VAT`}
           icon={PoundSterling}
           emphasis
         />
@@ -221,7 +222,13 @@ export default async function AdminOverviewPage(props: PageProps<"/admin">) {
                       {j.productName}
                     </td>
                     <td className={TABLE.td}>
-                      <StageBadge stage={j.pipelineStage} />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <PaymentStatusBadge
+                          status={j.paymentStatus}
+                          provider={j.paymentProvider}
+                        />
+                        <StageBadge stage={j.pipelineStage} />
+                      </div>
                     </td>
                     <td className={`${TABLE.tdRight} font-medium text-slate-900`}>
                       {formatCurrency(j.totalIncVat)}

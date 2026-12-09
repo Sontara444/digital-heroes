@@ -278,11 +278,31 @@ export async function placeOrder(options: {
         proof_id: proof.id,
         product_slug: bundle.product.slug,
       },
-      success_url: `${origin}/dashboard/orders?order=${orderNumber}&paid=1`,
+      success_url: `${origin}/dashboard/orders?order=${encodeURIComponent(orderNumber)}&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: isReorder
-        ? `${origin}/dashboard/orders?order=${orderNumber}&cancelled=1`
+        ? `${origin}/dashboard/orders?order=${encodeURIComponent(orderNumber)}&cancelled=1`
         : `${origin}/checkout?designId=${design.id}&proofId=${proof.id}&cancelled=1`,
     });
+
+    if (!checkoutSession.url) {
+      await admin.from("payments").insert({
+        order_id: order.id,
+        provider: "stripe",
+        gateway_reference: checkoutSession.id,
+        status: "failed",
+        amount: breakdown.totalIncVat,
+        currency: "GBP",
+      });
+      await admin
+        .from("orders")
+        .update({ pipeline_stage: "QUOTE" })
+        .eq("id", order.id);
+      return {
+        ok: false,
+        status: 502,
+        error: "Could not initialize Stripe Hosted Checkout URL.",
+      };
+    }
 
     await admin.from("payments").insert({
       order_id: order.id,

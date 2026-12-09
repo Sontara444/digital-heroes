@@ -21,7 +21,7 @@ import {
 import { formatCurrency } from "@/lib/domain/pricing";
 import { formatDate } from "@/lib/format";
 import { Card, CardHeader, EmptyState, PageHeader, StatCard, TABLE } from "@/components/ui/Panel";
-import { ProofStatusBadge, StageBadge } from "@/components/ui/StatusBadge";
+import { PaymentStatusBadge, ProofStatusBadge, StageBadge } from "@/components/ui/StatusBadge";
 import { buttonClasses } from "@/components/ui/Button";
 
 export const metadata = { title: "Overview" };
@@ -50,8 +50,10 @@ export default async function CustomerOverviewPage(props: PageProps<"/dashboard"
   const awaitingReview = proofs.filter((p) => p.status === "pending_review");
   const needsEdits = proofs.filter((p) => p.status === "changes_requested");
   const readyToOrder = proofs.filter((p) => p.status === "approved").length;
-  const inProgress = orders.filter((o) => IN_PROGRESS.has(o.pipelineStage)).length;
-  const totalSpent = orders.reduce((sum, o) => sum + o.totalIncVat, 0);
+  const paidOrders = orders.filter((o) => o.paymentStatus === "paid");
+  const unpaidOrdersCount = orders.length - paidOrders.length;
+  const inProgress = paidOrders.filter((o) => IN_PROGRESS.has(o.pipelineStage)).length;
+  const totalSpent = paidOrders.reduce((sum, o) => sum + o.totalIncVat, 0);
   const firstName = (profile.fullName ?? "").trim().split(/\s+/)[0];
   const justVerified = searchParams.verified === "1";
   const actionItems = [...awaitingReview, ...needsEdits].slice(0, 4);
@@ -101,7 +103,11 @@ export default async function CustomerOverviewPage(props: PageProps<"/dashboard"
         <StatCard
           label="Orders in progress"
           value={inProgress}
-          hint={`${orders.length} order${orders.length === 1 ? "" : "s"} in total`}
+          hint={
+            unpaidOrdersCount > 0
+              ? `${paidOrders.length} paid · ${unpaidOrdersCount} awaiting payment`
+              : `${orders.length} order${orders.length === 1 ? "" : "s"} in total`
+          }
           icon={Factory}
           href="/dashboard/orders"
         />
@@ -115,7 +121,7 @@ export default async function CustomerOverviewPage(props: PageProps<"/dashboard"
         <StatCard
           label="Total spent"
           value={formatCurrency(totalSpent)}
-          hint="Including VAT"
+          hint="Verified paid orders inc. VAT"
           icon={Wallet}
         />
       </div>
@@ -173,7 +179,13 @@ export default async function CustomerOverviewPage(props: PageProps<"/dashboard"
                         <span className="block text-xs text-slate-500">{o.quantity} units</span>
                       </td>
                       <td className={TABLE.td}>
-                        <StageBadge stage={o.pipelineStage} />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <PaymentStatusBadge
+                            status={o.paymentStatus}
+                            provider={o.paymentProvider}
+                          />
+                          <StageBadge stage={o.pipelineStage} />
+                        </div>
                       </td>
                       <td className={`${TABLE.tdRight} font-medium text-slate-900`}>
                         {formatCurrency(o.totalIncVat)}

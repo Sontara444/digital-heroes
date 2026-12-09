@@ -18,7 +18,7 @@ import { formatDate } from "@/lib/format";
 import type { AdminJobRecord } from "@/lib/services/admin-console";
 import type { PipelineStage } from "@/types/domain";
 import { Card, EmptyState, INPUT_CLASS, SELECT_CLASS, TABLE } from "@/components/ui/Panel";
-import { PIPELINE_STAGES, STAGE_LABEL } from "@/components/ui/StatusBadge";
+import { PIPELINE_STAGES, PaymentStatusBadge, STAGE_LABEL } from "@/components/ui/StatusBadge";
 import { Badge } from "@/components/ui/Badge";
 import { buttonClasses } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -234,6 +234,7 @@ export function AdminOrdersManager({ jobs: initialJobs, initialStage }: AdminOrd
                     <th className={TABLE.th}>Order</th>
                     <th className={TABLE.th}>Customer</th>
                     <th className={TABLE.th}>Product</th>
+                    <th className={TABLE.th}>Payment</th>
                     <th className={TABLE.th}>Print files</th>
                     <th className={TABLE.th}>Stage</th>
                     <th className={TABLE.thRight}>Total</th>
@@ -266,6 +267,12 @@ export function AdminOrdersManager({ jobs: initialJobs, initialStage }: AdminOrd
                           </span>
                         </td>
                         <td className={TABLE.td}>
+                          <PaymentStatusBadge
+                            status={job.paymentStatus}
+                            provider={job.paymentProvider}
+                          />
+                        </td>
+                        <td className={TABLE.td}>
                           {job.filesUnlocked ? (
                             <Badge tone="success">
                               <CheckCircle2 className="h-3 w-3" />
@@ -274,7 +281,7 @@ export function AdminOrdersManager({ jobs: initialJobs, initialStage }: AdminOrd
                           ) : (
                             <Badge tone="neutral">
                               <Lock className="h-3 w-3" />
-                              Awaiting proof
+                              {job.paymentStatus === "paid" ? "Print locked" : "Awaiting payment"}
                             </Badge>
                           )}
                         </td>

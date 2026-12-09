@@ -57,3 +57,47 @@ export function ProofStatusBadge({ status }: { status: ProofStatus }) {
     </Badge>
   );
 }
+
+export type OrderPaymentStatus = "pending" | "paid" | "failed" | "unknown";
+
+export function PaymentStatusBadge({
+  status,
+  provider,
+}: {
+  status: OrderPaymentStatus;
+  provider?: string | null;
+}) {
+  if (status === "paid") {
+    if (provider === "sandbox_test") {
+      return (
+        <Badge tone="warning" dot>
+          Sandbox test
+        </Badge>
+      );
+    }
+    return (
+      <Badge tone="success" dot>
+        Paid
+      </Badge>
+    );
+  }
+  if (status === "pending") {
+    return (
+      <Badge tone="warning" dot>
+        Awaiting payment
+      </Badge>
+    );
+  }
+  if (status === "failed") {
+    return (
+      <Badge tone="danger" dot>
+        Payment failed
+      </Badge>
+    );
+  }
+  return (
+    <Badge tone="neutral" dot>
+      Unverified
+    </Badge>
+  );
+}

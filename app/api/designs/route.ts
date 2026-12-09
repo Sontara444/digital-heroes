@@ -9,6 +9,7 @@ import { renderDesignToSvg } from "@/lib/domain/svg-renderer";
 import type { DesignDocumentState } from "@/types/domain";
 
 const saveDesignSchema = z.object({
+  designId: z.string().uuid().optional().nullable(),
   productId: z.string().min(1),
   templateId: z.string().optional(),
   title: z.string().trim().min(2).max(120),
@@ -163,26 +164,77 @@ export async function POST(request: Request) {
       csvAssetId = csvRow?.id ?? null;
     }
 
-    const { data: savedDesign, error } = await supabase
-      .from("saved_designs")
-      .insert({
-        user_id: session.userId,
-        organization_id: session.profile.organizationId,
-        product_id: parsed.data.productId,
-        template_id:
-          parsed.data.templateId && /^[0-9a-f]{8}-/i.test(parsed.data.templateId)
-            ? parsed.data.templateId
-            : null,
-        title: parsed.data.title,
-        configuration_snapshot: parsed.data.configurationSnapshot,
-        design_state: designState,
-        uploaded_asset_id: uploadedAssetId,
-        csv_asset_id: csvAssetId,
-        design_score_meta: designScoreMeta,
-        preview_svg: previewSvg,
-      })
-      .select("id, title, design_score_meta, created_at")
-      .single();
+    const payloadRow = {
+      user_id: session.userId,
+      organization_id: session.profile.organizationId,
+      product_id: parsed.data.productId,
+      template_id:
+        parsed.data.templateId && /^[0-9a-f]{8}-/i.test(parsed.data.templateId)
+          ? parsed.data.templateId
+          : null,
+      title: parsed.data.title,
+      configuration_snapshot: parsed.data.configurationSnapshot,
+      design_state: designState,
+      uploaded_asset_id: uploadedAssetId,
+      csv_asset_id: csvAssetId,
+      design_score_meta: designScoreMeta,
+      preview_svg: previewSvg,
+    };
+
+    let savedDesign:
+      | {
+          id: string;
+          title: string;
+          design_score_meta: unknown;
+          created_at: string;
+        }
+      | null = null;
+    let error: { message?: string } | null = null;
+
+    if (parsed.data.designId) {
+      let updateQuery = supabase
+        .from("saved_designs")
+        .update({
+          title: payloadRow.title,
+          product_id: payloadRow.product_id,
+          template_id: payloadRow.template_id,
+          configuration_snapshot: payloadRow.configuration_snapshot,
+          design_state: payloadRow.design_state,
+          uploaded_asset_id: payloadRow.uploaded_asset_id,
+          csv_asset_id: payloadRow.csv_asset_id,
+          design_score_meta: payloadRow.design_score_meta,
+          preview_svg: payloadRow.preview_svg,
+        })
+        .eq("id", parsed.data.designId);
+
+      if (session.profile.role !== "admin") {
+        updateQuery = updateQuery.eq("user_id", session.userId);
+      }
+
+      const updateRes = await updateQuery
+        .select("id, title, design_score_meta, created_at")
+        .maybeSingle();
+
+      savedDesign = updateRes.data ?? null;
+      error = updateRes.error;
+
+      if (!error && !savedDesign) {
+        return NextResponse.json(
+          { error: "Saved design not found or access denied." },
+          { status: 404 },
+        );
+      }
+    }
+
+    if (!savedDesign && !error) {
+      const insertRes = await supabase
+        .from("saved_designs")
+        .insert(payloadRow)
+        .select("id, title, design_score_meta, created_at")
+        .single();
+      savedDesign = insertRes.data ?? null;
+      error = insertRes.error;
+    }
 
     if (error || !savedDesign) {
       return NextResponse.json(

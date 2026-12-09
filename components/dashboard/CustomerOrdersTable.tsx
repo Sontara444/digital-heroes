@@ -9,7 +9,7 @@ import { formatDate } from "@/lib/format";
 import type { CustomerOrderSummary } from "@/lib/services/customer-portal";
 import type { PipelineStage } from "@/types/domain";
 import { Card, EmptyState, INPUT_CLASS, SELECT_CLASS, TABLE } from "@/components/ui/Panel";
-import { PIPELINE_STAGES, STAGE_LABEL, StageBadge } from "@/components/ui/StatusBadge";
+import { PIPELINE_STAGES, PaymentStatusBadge, STAGE_LABEL, StageBadge } from "@/components/ui/StatusBadge";
 import { buttonClasses } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/components/ui/ToastProvider";
@@ -17,14 +17,14 @@ import { useToast } from "@/components/ui/ToastProvider";
 interface CustomerOrdersTableProps {
   orders: CustomerOrderSummary[];
   highlightedOrderNumber?: string;
-  justPaid?: boolean;
+  returnedFromCheckout?: boolean;
   paymentCancelled?: boolean;
 }
 
 export function CustomerOrdersTable({
   orders,
   highlightedOrderNumber,
-  justPaid = false,
+  returnedFromCheckout = false,
   paymentCancelled = false,
 }: CustomerOrdersTableProps) {
   const router = useRouter();
@@ -34,14 +34,38 @@ export function CustomerOrdersTable({
   const [reorderTarget, setReorderTarget] = useState<CustomerOrderSummary | null>(null);
   const [reorderingId, setReorderingId] = useState<string | null>(null);
 
+  const highlightedOrder = useMemo(
+    () =>
+      highlightedOrderNumber
+        ? orders.find((o) => o.orderNumber === highlightedOrderNumber)
+        : undefined,
+    [orders, highlightedOrderNumber],
+  );
+  const isVerifiedPaid = highlightedOrder?.paymentStatus === "paid";
+
   useEffect(() => {
-    if (justPaid && highlightedOrderNumber) {
+    if (!returnedFromCheckout || !highlightedOrderNumber || paymentCancelled) return;
+    if (isVerifiedPaid) {
       toast.success(
         `Order ${highlightedOrderNumber} confirmed`,
-        "Payment received and production queued. Your VAT receipt is ready.",
+        highlightedOrder?.paymentProvider === "sandbox_test"
+          ? "Order captured in sandbox evaluation mode."
+          : "Stripe payment verified and production queued. Your VAT receipt is ready.",
+      );
+    } else if (highlightedOrder) {
+      toast.warning(
+        `Awaiting payment confirmation for ${highlightedOrderNumber}`,
+        "We have not yet received verified payment confirmation from Stripe.",
       );
     }
-  }, [justPaid, highlightedOrderNumber, toast]);
+  }, [
+    returnedFromCheckout,
+    highlightedOrderNumber,
+    paymentCancelled,
+    isVerifiedPaid,
+    highlightedOrder,
+    toast,
+  ]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -88,30 +112,40 @@ export function CustomerOrdersTable({
 
   return (
     <>
-      {highlightedOrderNumber && (justPaid || paymentCancelled) && (
+      {highlightedOrderNumber && (paymentCancelled || (returnedFromCheckout && highlightedOrder)) && (
         <div
           role="status"
           className={`mb-6 flex items-start gap-3 rounded-xl border px-4 py-3 text-sm ${
-            justPaid
-              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-              : "border-amber-200 bg-amber-50 text-amber-900"
+            paymentCancelled || !isVerifiedPaid
+              ? "border-amber-200 bg-amber-50 text-amber-900"
+              : "border-emerald-200 bg-emerald-50 text-emerald-900"
           }`}
         >
-          {justPaid ? (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-          ) : (
+          {paymentCancelled || !isVerifiedPaid ? (
             <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          ) : (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
           )}
           <p>
-            {justPaid ? (
-              <>
-                Order <strong>{highlightedOrderNumber}</strong> is confirmed. Your VAT receipt
-                is available from the invoice link below.
-              </>
-            ) : (
+            {paymentCancelled ? (
               <>
                 Payment for <strong>{highlightedOrderNumber}</strong> was cancelled. No charge
                 was made.
+              </>
+            ) : isVerifiedPaid ? (
+              <>
+                Order <strong>{highlightedOrderNumber}</strong> is paid and confirmed. Your VAT
+                receipt is available from the invoice link below.
+              </>
+            ) : highlightedOrder?.paymentStatus === "failed" ? (
+              <>
+                Payment for <strong>{highlightedOrderNumber}</strong> did not succeed. Production
+                has not started.
+              </>
+            ) : (
+              <>
+                Order <strong>{highlightedOrderNumber}</strong> is awaiting verified Stripe payment
+                confirmation. Production will start automatically once payment settles.
               </>
             )}
           </p>
@@ -172,6 +206,7 @@ export function CustomerOrdersTable({
                   <tr>
                     <th className={TABLE.th}>Order</th>
                     <th className={TABLE.th}>Product</th>
+                    <th className={TABLE.th}>Payment</th>
                     <th className={TABLE.th}>Status</th>
                     <th className={TABLE.th}>Date</th>
                     <th className={TABLE.thRight}>Total</th>
@@ -199,6 +234,12 @@ export function CustomerOrdersTable({
                           <span className="block text-xs text-slate-500">
                             {order.quantity.toLocaleString("en-GB")} units
                           </span>
+                        </td>
+                        <td className={TABLE.td}>
+                          <PaymentStatusBadge
+                            status={order.paymentStatus}
+                            provider={order.paymentProvider}
+                          />
                         </td>
                         <td className={TABLE.td}>
                           <StageBadge stage={order.pipelineStage} />
@@ -247,8 +288,14 @@ export function CustomerOrdersTable({
                       {formatCurrency(order.totalIncVat)}
                     </p>
                   </div>
-                  <div className="mt-3 flex items-center justify-between gap-2">
-                    <StageBadge stage={order.pipelineStage} />
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <PaymentStatusBadge
+                        status={order.paymentStatus}
+                        provider={order.paymentProvider}
+                      />
+                      <StageBadge stage={order.pipelineStage} />
+                    </div>
                     <OrderActions
                       order={order}
                       busy={reorderingId === order.id}

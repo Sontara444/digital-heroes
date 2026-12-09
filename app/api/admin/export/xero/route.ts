@@ -16,18 +16,25 @@ export async function GET() {
   }
 
   const admin = createSupabaseAdminClient();
-  const { data: invoices, error } = await admin
-    .from("invoices")
-    .select("xero_data_shape")
-    .order("issued_at", { ascending: false });
+  const [invRes, paidRes] = await Promise.all([
+    admin
+      .from("invoices")
+      .select("order_id, xero_data_shape")
+      .order("issued_at", { ascending: false }),
+    admin.from("payments").select("order_id").eq("status", "paid"),
+  ]);
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+  if (invRes.error) {
+    return NextResponse.json({ error: invRes.error.message }, { status: 400 });
+  }
+  if (paidRes.error) {
+    return NextResponse.json({ error: paidRes.error.message }, { status: 400 });
   }
 
-  const payloads = (invoices ?? []).map(
-    (inv) => inv.xero_data_shape as XeroInvoicePayload,
-  );
+  const paidOrderIds = new Set((paidRes.data ?? []).map((p) => p.order_id));
+  const payloads = (invRes.data ?? [])
+    .filter((inv) => paidOrderIds.has(inv.order_id))
+    .map((inv) => inv.xero_data_shape as XeroInvoicePayload);
   const csv = invoicesToXeroCsv(payloads);
 
   return new NextResponse(csv, {

@@ -1,29 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import Papa from "papaparse";
-import {
-  ArrowRight,
-  CheckCircle2,
-  Eye,
-  FileSpreadsheet,
-  FileUp,
-  ImagePlus,
-  Layers,
-  Loader2,
-  Lock,
-  MessageSquareWarning,
-  Plus,
-  RotateCw,
-  Save,
-  ShieldCheck,
-  Trash2,
-  Type,
-} from "lucide-react";
 import { clampElementToPrintArea, fitTextToBox } from "@/lib/domain/fitting";
 import { renderDesignToSvg } from "@/lib/domain/svg-renderer";
-import { calculateConfigurationPrice, formatCurrency } from "@/lib/domain/pricing";
+import { calculateConfigurationPrice } from "@/lib/domain/pricing";
+import {
+  alignElementInPrintArea,
+  fitLogoDimensionsToBounds,
+  getElementDisplayName,
+  normalizeRotationDeg,
+  type CanvasAlignment,
+} from "@/lib/domain/designer-geometry";
 import { buildLoginRedirectUrl } from "@/lib/auth/redirect-url";
 import type { ProductConfigurationBundle } from "@/lib/services/pricing-catalogue";
 import type {
@@ -31,19 +19,24 @@ import type {
   DesignDocumentState,
   Orientation,
   PrintAreaBounds,
+  ProductTemplate,
 } from "@/types/domain";
-import { ProofStatusBadge } from "@/components/ui/StatusBadge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/components/ui/ToastProvider";
+import { DesignerToolbar } from "@/components/designer/DesignerToolbar";
+import {
+  DesignerLeftSidebar,
+  type LeftSidebarSection,
+  type TextPresetPayload,
+  type UploadedLogoAsset,
+} from "@/components/designer/DesignerLeftSidebar";
+import { DesignerCanvas } from "@/components/designer/DesignerCanvas";
+import {
+  DesignerPropertiesPanel,
+  type ProofItemState,
+} from "@/components/designer/DesignerPropertiesPanel";
 
-export interface ProofState {
-  id: string;
-  versionNumber: number;
-  versionLabel: string;
-  status: "pending_review" | "changes_requested" | "approved";
-  previewSvg: string;
-  revisionNotes?: string | null;
-}
+export type ProofState = ProofItemState;
 
 export interface InitialSavedDesignData {
   id: string;
@@ -68,18 +61,29 @@ interface WebToPrintDesignerProps {
   initialSavedDesign?: InitialSavedDesignData;
 }
 
+interface CanvasHistorySnapshot {
+  elements: CanvasElement[];
+  backgroundColorHex: string;
+}
+
 const DESIGNER_DRAFT_STORAGE_KEY = "dh_designer_draft_v1";
+const MAX_HISTORY_SNAPSHOTS = 40;
 
-function buildInitialElements(
-  bundle: ProductConfigurationBundle,
+function computePrintAreaBounds(w: number, h: number): PrintAreaBounds {
+  const m = Math.min(10, Math.max(3, Math.round(Math.min(w, h) * 0.08)));
+  return {
+    xMm: m,
+    yMm: m,
+    widthMm: Math.max(10, w - m * 2),
+    heightMm: Math.max(10, h - m * 2),
+  };
+}
+
+function buildTemplateElements(
+  template: ProductTemplate | undefined,
   bounds: PrintAreaBounds,
-  templateId?: string,
 ): CanvasElement[] {
-  const template =
-    (templateId ? bundle.templates.find((t) => t.id === templateId) : undefined) ??
-    bundle.templates[0];
   if (!template) return [];
-
   const scaleX = bounds.widthMm / Math.max(1, template.printAreaBounds.widthMm);
   const scaleY = bounds.heightMm / Math.max(1, template.printAreaBounds.heightMm);
 
@@ -99,14 +103,38 @@ function buildInitialElements(
       widthMm: ph.widthMm * scaleX,
       heightMm: ph.heightMm * scaleY,
       rotationDeg: 0,
-      shrinkToFit: ph.shrinkToFit,
+      shrinkToFit: true,
       minFontSizePt: ph.minFontSizePt,
       maxFontSizePt: ph.maxFontSizePt,
-      minTrackingEm: ph.minTrackingEm,
-      maxTrackingEm: ph.maxTrackingEm,
     };
-    return clampElementToPrintArea(raw, bounds);
+    const clamped = clampElementToPrintArea(raw, bounds);
+    const fitted = fitTextToBox({
+      text: clamped.text ?? "",
+      boxWidthMm: clamped.widthMm,
+      boxHeightMm: clamped.heightMm,
+      fontFamily: clamped.fontFamily,
+      minFontSizePt: clamped.minFontSizePt,
+      maxFontSizePt: clamped.maxFontSizePt,
+      preferredFontSizePt: clamped.fontSizePt,
+      shrinkToFit: clamped.shrinkToFit,
+    });
+    return { ...clamped, fontSizePt: fitted.fontSizePt };
   });
+}
+
+function buildInitialElements(
+  bundle: ProductConfigurationBundle,
+  bounds: PrintAreaBounds,
+  templateId?: string,
+): CanvasElement[] {
+  const template =
+    (templateId ? bundle.templates.find((t) => t.id === templateId) : undefined) ??
+    bundle.templates[0];
+  return buildTemplateElements(template, bounds);
+}
+
+function createUniqueElementId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
 export function WebToPrintDesigner({
@@ -120,14 +148,15 @@ export function WebToPrintDesigner({
   initialTemplateId,
   initialSavedDesign,
 }: WebToPrintDesignerProps) {
+  const defaultSlug = initialSavedDesign?.productSlug ?? initialProductSlug;
   const initialBundle =
-    bundles.find((b) => b.product.slug === initialProductSlug) ?? bundles[0];
-  const initialSchema = initialBundle.product.parameterSchema;
+    bundles.find((b) => b.product.slug === defaultSlug) ?? bundles[0];
 
   const [selectedSlug, setSelectedSlug] = useState(initialBundle.product.slug);
   const bundle =
-    bundles.find((b) => b.product.slug === selectedSlug) ?? bundles[0];
+    bundles.find((b) => b.product.slug === selectedSlug) ?? initialBundle;
   const schema = bundle.product.parameterSchema;
+  const initialSchema = initialBundle.product.parameterSchema;
 
   const [widthMm, setWidthMm] = useState<number>(() =>
     Math.min(
@@ -169,18 +198,9 @@ export function WebToPrintDesigner({
   const material =
     bundle.materials.find((m) => m.code === materialCode) ?? bundle.materials[0];
 
-  const marginMm = Math.min(
-    10,
-    Math.max(3, Math.round(Math.min(widthMm, heightMm) * 0.08)),
-  );
   const printAreaBounds: PrintAreaBounds = useMemo(
-    () => ({
-      xMm: marginMm,
-      yMm: marginMm,
-      widthMm: Math.max(10, widthMm - marginMm * 2),
-      heightMm: Math.max(10, heightMm - marginMm * 2),
-    }),
-    [marginMm, widthMm, heightMm],
+    () => computePrintAreaBounds(widthMm, heightMm),
+    [widthMm, heightMm],
   );
 
   const [designTitle, setDesignTitle] = useState(
@@ -189,11 +209,6 @@ export function WebToPrintDesigner({
   const [mode, setMode] = useState<"designer" | "upload">(
     initialSavedDesign?.designState.mode ?? "designer",
   );
-  const [activeTab, setActiveTab] = useState<"edit" | "upload" | "csv" | "proof">(
-    initialSavedDesign?.proofs?.some((p) => p.status === "changes_requested")
-      ? "edit"
-      : "edit",
-  );
   const [backgroundColorHex, setBackgroundColorHex] = useState(
     initialSavedDesign?.designState.backgroundColorHex ?? "#FAF9F5",
   );
@@ -201,27 +216,60 @@ export function WebToPrintDesigner({
     if (initialSavedDesign?.designState.elements?.length) {
       return initialSavedDesign.designState.elements;
     }
-    const initMargin = Math.min(
-      10,
-      Math.max(3, Math.round(Math.min(widthMm, heightMm) * 0.08)),
-    );
     return buildInitialElements(
       initialBundle,
-      {
-        xMm: initMargin,
-        yMm: initMargin,
-        widthMm: Math.max(10, widthMm - initMargin * 2),
-        heightMm: Math.max(10, heightMm - initMargin * 2),
-      },
+      computePrintAreaBounds(
+        Math.min(
+          initialSchema.maxWidthMm,
+          Math.max(
+            initialSchema.minWidthMm,
+            initialWidthMm ?? initialSchema.defaultWidthMm,
+          ),
+        ),
+        Math.min(
+          initialSchema.maxHeightMm,
+          Math.max(
+            initialSchema.minHeightMm,
+            initialHeightMm ?? initialSchema.defaultHeightMm,
+          ),
+        ),
+      ),
       initialTemplateId,
     );
   });
-  const [selectedElId, setSelectedElId] = useState<string | null>(
-    elements[0]?.id ?? null,
-  );
-  const [showProofOverlay, setShowProofOverlay] = useState(false);
 
-  // Finished artwork upload state
+  // UI workspace state
+  const [selectedIds, setSelectedIds] = useState<string[]>(() =>
+    elements[0]?.id ? [elements[0].id] : [],
+  );
+  const [leftSection, setLeftSection] = useState<LeftSidebarSection>("text");
+  const [rightTab, setRightTab] = useState<"properties" | "proofs">(() =>
+    initialSavedDesign?.proofs?.some((p) => p.status === "changes_requested")
+      ? "proofs"
+      : "properties",
+  );
+  const [showPreview, setShowPreview] = useState(false);
+
+  // Undo / Redo snapshot history
+  const [pastSnapshots, setPastSnapshots] = useState<CanvasHistorySnapshot[]>([]);
+  const [futureSnapshots, setFutureSnapshots] = useState<CanvasHistorySnapshot[]>([]);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const transformBaselineRef = useRef<CanvasHistorySnapshot | null>(null);
+  const didMutateDuringTransformRef = useRef(false);
+
+  // Uploaded assets library & Finished artwork upload state
+  const [uploadedLogos, setUploadedLogos] = useState<UploadedLogoAsset[]>(() =>
+    (initialSavedDesign?.designState.elements ?? [])
+      .filter((el) => el.kind === "logo" && Boolean(el.logoDataUrl))
+      .map((el, idx) => ({
+        dataUrl: el.logoDataUrl!,
+        storagePath: el.logoStoragePath,
+        fileName: el.layerName ?? `Logo ${idx + 1}`,
+        aspectRatio:
+          el.naturalAspectRatio ??
+          el.widthMm / Math.max(4, el.heightMm),
+      })),
+  );
   const [uploadedArtwork, setUploadedArtwork] = useState<
     DesignDocumentState["uploadedArtwork"]
   >(initialSavedDesign?.designState.uploadedArtwork);
@@ -264,7 +312,49 @@ export function WebToPrintDesigner({
   } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
-  const canvasSvgRef = useRef<SVGSVGElement | null>(null);
+  const pushHistorySnapshot = useCallback(
+    (snapshot?: CanvasHistorySnapshot) => {
+      const point = snapshot ?? { elements, backgroundColorHex };
+      setPastSnapshots((prev) => [...prev.slice(-(MAX_HISTORY_SNAPSHOTS - 1)), point]);
+      setFutureSnapshots([]);
+      setHasUnsavedChanges(true);
+    },
+    [elements, backgroundColorHex],
+  );
+
+  const handleUndo = useCallback(() => {
+    setPastSnapshots((prev) => {
+      if (prev.length === 0) return prev;
+      const target = prev[prev.length - 1];
+      setFutureSnapshots((fut) => [
+        ...fut.slice(-(MAX_HISTORY_SNAPSHOTS - 1)),
+        { elements, backgroundColorHex },
+      ]);
+      setElements(target.elements);
+      setBackgroundColorHex(target.backgroundColorHex);
+      const validIds = new Set(target.elements.map((el) => el.id));
+      setSelectedIds((sel) => sel.filter((id) => validIds.has(id)));
+      setHasUnsavedChanges(true);
+      return prev.slice(0, -1);
+    });
+  }, [elements, backgroundColorHex]);
+
+  const handleRedo = useCallback(() => {
+    setFutureSnapshots((prev) => {
+      if (prev.length === 0) return prev;
+      const target = prev[prev.length - 1];
+      setPastSnapshots((past) => [
+        ...past.slice(-(MAX_HISTORY_SNAPSHOTS - 1)),
+        { elements, backgroundColorHex },
+      ]);
+      setElements(target.elements);
+      setBackgroundColorHex(target.backgroundColorHex);
+      const validIds = new Set(target.elements.map((el) => el.id));
+      setSelectedIds((sel) => sel.filter((id) => validIds.has(id)));
+      setHasUnsavedChanges(true);
+      return prev.slice(0, -1);
+    });
+  }, [elements, backgroundColorHex]);
 
   const redirectToAuthWithDraft = useCallback(() => {
     try {
@@ -339,7 +429,7 @@ export function WebToPrintDesigner({
         if (typeof draft.quantity === "number") setQuantity(draft.quantity);
         if (Array.isArray(draft.elements) && draft.elements.length > 0) {
           setElements(draft.elements);
-          setSelectedElId(draft.elements[0]?.id ?? null);
+          setSelectedIds(draft.elements[0]?.id ? [draft.elements[0].id] : []);
         }
         if (draft.columnMapping) setColumnMapping(draft.columnMapping);
         toast.info("Draft restored", "Recovered your unsaved designer edits.");
@@ -351,13 +441,6 @@ export function WebToPrintDesigner({
     // Restore only once on initial mount when no saved design ID is loaded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const dragStateRef = useRef<{
-    id: string;
-    startClientX: number;
-    startClientY: number;
-    startXMm: number;
-    startYMm: number;
-  } | null>(null);
 
   function switchProduct(slug: string) {
     const next = bundles.find((b) => b.product.slug === slug);
@@ -365,13 +448,7 @@ export function WebToPrintDesigner({
     const nextSchema = next.product.parameterSchema;
     const w = nextSchema.defaultWidthMm;
     const h = nextSchema.defaultHeightMm;
-    const m = Math.min(10, Math.max(3, Math.round(Math.min(w, h) * 0.08)));
-    const nextBounds: PrintAreaBounds = {
-      xMm: m,
-      yMm: m,
-      widthMm: Math.max(10, w - m * 2),
-      heightMm: Math.max(10, h - m * 2),
-    };
+    const nextBounds = computePrintAreaBounds(w, h);
     const nextEls = buildInitialElements(next, nextBounds);
     setSelectedSlug(slug);
     setWidthMm(w);
@@ -380,61 +457,242 @@ export function WebToPrintDesigner({
     setMaterialCode(next.materials[0]?.code ?? "std");
     setQuantity(Math.max(nextSchema.minQuantity, 50));
     setElements(nextEls);
-    setSelectedElId(nextEls[0]?.id ?? null);
+    setSelectedIds(nextEls[0]?.id ? [nextEls[0].id] : []);
     setDesignTitle(`${next.product.name} Run`);
     setSavedDesignId(null);
     setProofs([]);
+    setPastSnapshots([]);
+    setFutureSnapshots([]);
+    setHasUnsavedChanges(false);
+    setShowPreview(false);
     toast.info(`Switched to ${next.product.name}`);
   }
 
-  const selectedElement =
-    elements.find((el) => el.id === selectedElId) ?? null;
-
-  function updateElement(id: string, patch: Partial<CanvasElement>) {
+  function handleDimensionsChange(
+    nextW: number,
+    nextH: number,
+    nextOri?: Orientation,
+  ) {
+    const clampedW = Math.min(schema.maxWidthMm, Math.max(schema.minWidthMm, nextW));
+    const clampedH = Math.min(schema.maxHeightMm, Math.max(schema.minHeightMm, nextH));
+    const nextBounds = computePrintAreaBounds(clampedW, clampedH);
+    pushHistorySnapshot();
+    setWidthMm(clampedW);
+    setHeightMm(clampedH);
+    if (nextOri) setOrientation(nextOri);
     setElements((prev) =>
-      prev.map((el) =>
-        el.id === id
-          ? clampElementToPrintArea({ ...el, ...patch }, printAreaBounds)
-          : el,
-      ),
+      prev.map((el) => clampElementToPrintArea(el, nextBounds)),
     );
   }
 
-  function addTextElement() {
+  function updateElementCommit(id: string, patch: Partial<CanvasElement>) {
+    pushHistorySnapshot();
+    setElements((prev) =>
+      prev.map((el) => {
+        if (el.id !== id) return el;
+        const normalizedPatch: Partial<CanvasElement> = {
+          ...patch,
+          ...(patch.rotationDeg !== undefined
+            ? { rotationDeg: normalizeRotationDeg(patch.rotationDeg) }
+            : {}),
+          ...(patch.opacity !== undefined
+            ? { opacity: Math.max(0, Math.min(1, patch.opacity)) }
+            : {}),
+        };
+        const merged = { ...el, ...normalizedPatch };
+        return clampElementToPrintArea(merged, printAreaBounds);
+      }),
+    );
+  }
+
+  function handleStartTransform() {
+    transformBaselineRef.current = { elements, backgroundColorHex };
+    didMutateDuringTransformRef.current = false;
+  }
+
+  function handleUpdateElementsTransient(
+    updater: (prev: CanvasElement[]) => CanvasElement[],
+  ) {
+    didMutateDuringTransformRef.current = true;
+    setElements(updater);
+  }
+
+  function handleEndTransform() {
+    const baseline = transformBaselineRef.current;
+    const mutated = didMutateDuringTransformRef.current;
+    transformBaselineRef.current = null;
+    didMutateDuringTransformRef.current = false;
+    if (baseline && mutated) {
+      pushHistorySnapshot(baseline);
+    }
+  }
+
+  function changeBackground(hex: string) {
+    if (hex === backgroundColorHex) return;
+    pushHistorySnapshot();
+    setBackgroundColorHex(hex);
+  }
+
+  function addTextElement(
+    preset?: TextPresetPayload,
+    position?: { xMm: number; yMm: number },
+  ) {
+    const boxW = Math.min(70, printAreaBounds.widthMm * 0.65);
+    const boxH = Math.min(20, printAreaBounds.heightMm * 0.28);
+    const rawX = position
+      ? position.xMm - boxW / 2
+      : printAreaBounds.xMm + (printAreaBounds.widthMm - boxW) / 2;
+    const rawY = position
+      ? position.yMm - boxH / 2
+      : printAreaBounds.yMm + 6;
+
     const newEl = clampElementToPrintArea(
       {
-        id: `txt-${Date.now()}`,
+        id: createUniqueElementId("txt"),
         kind: "text",
-        text: "NEW PRINT TEXT",
-        fontFamily: "sans",
-        fontSizePt: 16,
-        fontWeight: "bold",
+        layerName: preset?.label ?? "Text layer",
+        text: preset?.text ?? "NEW PRINT TEXT",
+        fontFamily: preset?.fontFamily ?? "sans",
+        fontSizePt: preset?.fontSizePt ?? 16,
+        fontWeight: preset?.fontWeight ?? "bold",
         colorHex: "#18181B",
         align: "center",
-        xMm: printAreaBounds.xMm + 4,
-        yMm: printAreaBounds.yMm + 4,
-        widthMm: Math.min(60, printAreaBounds.widthMm * 0.65),
-        heightMm: Math.min(18, printAreaBounds.heightMm * 0.25),
+        xMm: rawX,
+        yMm: rawY,
+        widthMm: boxW,
+        heightMm: boxH,
         rotationDeg: 0,
         shrinkToFit: true,
         minFontSizePt: 6,
-        maxFontSizePt: 36,
+        maxFontSizePt: 48,
       },
       printAreaBounds,
     );
+    pushHistorySnapshot();
     setElements((prev) => [...prev, newEl]);
-    setSelectedElId(newEl.id);
+    setSelectedIds([newEl.id]);
     setMode("designer");
+    setShowPreview(false);
   }
 
-  function removeElement(id: string) {
-    setElements((prev) => prev.filter((el) => el.id !== id));
-    if (selectedElId === id) setSelectedElId(null);
+  function addShapeElement(
+    shapeType: "rect" | "circle" | "line",
+    position?: { xMm: number; yMm: number },
+  ) {
+    const defaultW =
+      shapeType === "line"
+        ? Math.min(60, printAreaBounds.widthMm * 0.6)
+        : Math.min(28, printAreaBounds.widthMm * 0.35);
+    const defaultH =
+      shapeType === "line"
+        ? 4
+        : Math.min(28, printAreaBounds.heightMm * 0.35);
+    const side = shapeType === "circle" ? Math.min(defaultW, defaultH) : defaultW;
+    const height = shapeType === "circle" ? side : defaultH;
+
+    const rawX = position
+      ? position.xMm - side / 2
+      : printAreaBounds.xMm + (printAreaBounds.widthMm - side) / 2;
+    const rawY = position
+      ? position.yMm - height / 2
+      : printAreaBounds.yMm + (printAreaBounds.heightMm - height) / 2;
+
+    const newEl = clampElementToPrintArea(
+      {
+        id: createUniqueElementId("shp"),
+        kind: "shape",
+        shapeType,
+        layerName:
+          shapeType === "rect"
+            ? "Rectangle"
+            : shapeType === "circle"
+              ? "Circle"
+              : "Line",
+        fillColorHex: shapeType === "line" ? "transparent" : "#C84B1F",
+        strokeColorHex: "#18181B",
+        strokeWidthMm: shapeType === "line" ? 1 : 0,
+        cornerRadiusMm: shapeType === "rect" ? 2 : 0,
+        opacity: 1,
+        xMm: rawX,
+        yMm: rawY,
+        widthMm: side,
+        heightMm: height,
+        rotationDeg: 0,
+      },
+      printAreaBounds,
+    );
+    pushHistorySnapshot();
+    setElements((prev) => [...prev, newEl]);
+    setSelectedIds([newEl.id]);
+    setMode("designer");
+    setShowPreview(false);
   }
 
-  async function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  function placeLogoElement(
+    dataUrl: string,
+    storagePath?: string,
+    fileName?: string,
+    position?: { xMm: number; yMm: number },
+    aspectRatio?: number,
+  ) {
+    const resolvedRatio =
+      aspectRatio && Number.isFinite(aspectRatio) && aspectRatio > 0
+        ? aspectRatio
+        : 1;
+    const { widthMm: logoW, heightMm: logoH } = fitLogoDimensionsToBounds({
+      aspectRatio: resolvedRatio,
+      bounds: printAreaBounds,
+    });
+    const rawX = position
+      ? position.xMm - logoW / 2
+      : printAreaBounds.xMm + (printAreaBounds.widthMm - logoW) / 2;
+    const rawY = position
+      ? position.yMm - logoH / 2
+      : printAreaBounds.yMm + (printAreaBounds.heightMm - logoH) / 2;
+
+    const logoEl = clampElementToPrintArea(
+      {
+        id: createUniqueElementId("logo"),
+        kind: "logo",
+        layerName: fileName ?? "Uploaded logo",
+        logoDataUrl: dataUrl,
+        logoStoragePath: storagePath,
+        naturalAspectRatio: resolvedRatio,
+        xMm: rawX,
+        yMm: rawY,
+        widthMm: logoW,
+        heightMm: logoH,
+        rotationDeg: 0,
+        opacity: 1,
+      },
+      printAreaBounds,
+    );
+    pushHistorySnapshot();
+    setElements((prev) => [...prev, logoEl]);
+    setSelectedIds([logoEl.id]);
+    setMode("designer");
+    setShowPreview(false);
+  }
+
+  function addLogoToLibrary(asset: UploadedLogoAsset) {
+    setUploadedLogos((prev) => {
+      if (
+        prev.some(
+          (item) =>
+            (asset.storagePath && item.storagePath === asset.storagePath) ||
+            item.dataUrl === asset.dataUrl,
+        )
+      ) {
+        return prev;
+      }
+      return [asset, ...prev];
+    });
+  }
+
+  async function uploadLogoFile(
+    file: File,
+    dropPosition?: { xMm: number; yMm: number },
+  ) {
     setBusyAction("Uploading logo...");
     try {
       const form = new FormData();
@@ -448,52 +706,52 @@ export function WebToPrintDesigner({
       const data = (await res.json()) as {
         dataUrl?: string;
         storagePath?: string;
+        aspectRatio?: number;
         error?: string;
       };
       if (!res.ok || !data.dataUrl) {
-        toast.error("Logo upload failed", data.error ?? "Please try a PNG, SVG, or JPG file.");
+        toast.error(
+          "Logo upload failed",
+          data.error ?? "Please try a PNG, JPG, JPEG, SVG, or WebP file.",
+        );
         return;
       }
-      placeLogoElement(data.dataUrl, data.storagePath);
+      const ratio =
+        typeof data.aspectRatio === "number" && data.aspectRatio > 0
+          ? data.aspectRatio
+          : 1;
+      addLogoToLibrary({
+        dataUrl: data.dataUrl,
+        storagePath: data.storagePath,
+        fileName: file.name,
+        aspectRatio: ratio,
+      });
+      placeLogoElement(
+        data.dataUrl,
+        data.storagePath,
+        file.name,
+        dropPosition,
+        ratio,
+      );
       toast.success("Logo added to canvas", file.name);
     } catch {
-      toast.error("Network error", "Could not upload logo right now.");
+      toast.error("Network error", "Could not upload image right now.");
     } finally {
       setBusyAction(null);
+    }
+  }
+
+  async function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      await uploadLogoFile(file);
+    } finally {
       e.target.value = "";
     }
   }
 
-  function placeLogoElement(dataUrl: string, storagePath?: string) {
-    const side = Math.min(
-      32,
-      printAreaBounds.widthMm * 0.4,
-      printAreaBounds.heightMm * 0.4,
-    );
-    const logoEl = clampElementToPrintArea(
-      {
-        id: `logo-${Date.now()}`,
-        kind: "logo",
-        logoDataUrl: dataUrl,
-        logoStoragePath: storagePath,
-        xMm: printAreaBounds.xMm + 3,
-        yMm: printAreaBounds.yMm + 3,
-        widthMm: side,
-        heightMm: side,
-        rotationDeg: 0,
-      },
-      printAreaBounds,
-    );
-    setElements((prev) => [...prev, logoEl]);
-    setSelectedElId(logoEl.id);
-    setMode("designer");
-  }
-
-  async function handleFinishedArtworkUpload(
-    e: React.ChangeEvent<HTMLInputElement>,
-  ) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function uploadFinishedArtworkFile(file: File) {
     setBusyAction("Uploading artwork...");
     try {
       const form = new FormData();
@@ -522,6 +780,7 @@ export function WebToPrintDesigner({
         storagePath: data.storagePath!,
       });
       setMode("upload");
+      setHasUnsavedChanges(true);
       toast.success(
         "Artwork attached",
         `Finished artwork "${data.fileName}" verified and ready.`,
@@ -530,9 +789,319 @@ export function WebToPrintDesigner({
       toast.error("Network error", "Could not upload finished artwork.");
     } finally {
       setBusyAction(null);
+    }
+  }
+
+  async function handleFinishedArtworkUpload(
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      await uploadFinishedArtworkFile(file);
+    } finally {
       e.target.value = "";
     }
   }
+
+  function handleDropImageFile(file: File, xMm: number, yMm: number) {
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith(".pdf") || lower.endsWith(".ai")) {
+      void uploadFinishedArtworkFile(file);
+      return;
+    }
+    void uploadLogoFile(file, { xMm, yMm });
+  }
+
+  function handleDropSidebarPayload(
+    payloadJson: string,
+    xMm: number,
+    yMm: number,
+  ) {
+    try {
+      const payload = JSON.parse(payloadJson) as
+        | (TextPresetPayload & { kind: "text" })
+        | { kind: "shape"; shapeType: "rect" | "circle" | "line" }
+        | {
+            kind: "logo";
+            dataUrl: string;
+            storagePath?: string;
+            fileName?: string;
+            aspectRatio?: number;
+          };
+
+      if (payload.kind === "text") {
+        addTextElement(payload, { xMm, yMm });
+      } else if (payload.kind === "shape") {
+        addShapeElement(payload.shapeType, { xMm, yMm });
+      } else if (payload.kind === "logo" && payload.dataUrl) {
+        placeLogoElement(
+          payload.dataUrl,
+          payload.storagePath,
+          payload.fileName,
+          { xMm, yMm },
+          payload.aspectRatio,
+        );
+      }
+    } catch {
+      // Ignore invalid drag payload
+    }
+  }
+
+  function handleApplyTemplate(template: ProductTemplate) {
+    const nextEls = buildTemplateElements(template, printAreaBounds);
+    pushHistorySnapshot();
+    setElements(nextEls);
+    setSelectedIds(nextEls[0]?.id ? [nextEls[0].id] : []);
+    setMode("designer");
+    toast.success("Template applied", template.name);
+  }
+
+  const handleDuplicateIds = useCallback(
+    (ids: string[]) => {
+      const targets = elements.filter((el) => ids.includes(el.id));
+      if (targets.length === 0) return;
+
+      const clones = targets.map((el, idx) => {
+        const maxX = printAreaBounds.xMm + printAreaBounds.widthMm - el.widthMm;
+        const maxY = printAreaBounds.yMm + printAreaBounds.heightMm - el.heightMm;
+        const nextX = el.xMm + 4 <= maxX ? el.xMm + 4 : el.xMm - 4;
+        const nextY = el.yMm + 4 <= maxY ? el.yMm + 4 : el.yMm - 4;
+        return clampElementToPrintArea(
+          {
+            ...el,
+            id: createUniqueElementId(el.kind),
+            layerName: `${getElementDisplayName(el, idx)} copy`,
+            xMm: nextX,
+            yMm: nextY,
+            locked: false,
+          },
+          printAreaBounds,
+        );
+      });
+      pushHistorySnapshot();
+      setElements((prev) => [...prev, ...clones]);
+      setSelectedIds(clones.map((c) => c.id));
+    },
+    [elements, printAreaBounds, pushHistorySnapshot],
+  );
+
+  const handleDeleteIds = useCallback(
+    (ids: string[]) => {
+      const deletable = new Set(
+        elements
+          .filter((el) => ids.includes(el.id) && !el.locked)
+          .map((el) => el.id),
+      );
+      if (deletable.size === 0) {
+        if (ids.length > 0) {
+          toast.info("Layer locked", "Unlock the layer before deleting it.");
+        }
+        return;
+      }
+      pushHistorySnapshot();
+      setElements((prev) => prev.filter((el) => !deletable.has(el.id)));
+      setSelectedIds((prev) => prev.filter((id) => !deletable.has(id)));
+    },
+    [elements, pushHistorySnapshot, toast],
+  );
+
+  function handleReorderLayers(fromIndex: number, toIndex: number) {
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= elements.length ||
+      toIndex >= elements.length
+    ) {
+      return;
+    }
+    pushHistorySnapshot();
+    setElements((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      if (!moved) return prev;
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+  }
+
+  function handleBringForward(id: string) {
+    const idx = elements.findIndex((el) => el.id === id);
+    if (idx !== -1 && idx < elements.length - 1) {
+      handleReorderLayers(idx, idx + 1);
+    }
+  }
+
+  function handleSendBackward(id: string) {
+    const idx = elements.findIndex((el) => el.id === id);
+    if (idx > 0) {
+      handleReorderLayers(idx, idx - 1);
+    }
+  }
+
+  function handleBringToFront(id: string) {
+    const idx = elements.findIndex((el) => el.id === id);
+    if (idx !== -1 && idx < elements.length - 1) {
+      handleReorderLayers(idx, elements.length - 1);
+    }
+  }
+
+  function handleSendToBack(id: string) {
+    const idx = elements.findIndex((el) => el.id === id);
+    if (idx > 0) {
+      handleReorderLayers(idx, 0);
+    }
+  }
+
+  function handleRenameLayer(id: string, name: string) {
+    updateElementCommit(id, { layerName: name });
+  }
+
+  function handleToggleVisibility(id: string) {
+    const target = elements.find((el) => el.id === id);
+    if (!target) return;
+    updateElementCommit(id, { visible: target.visible === false ? true : false });
+  }
+
+  function handleToggleLock(id: string) {
+    const target = elements.find((el) => el.id === id);
+    if (!target) return;
+    updateElementCommit(id, { locked: !target.locked });
+  }
+
+  function handleAlignSelected(alignment: CanvasAlignment) {
+    const movableIds = new Set(
+      elements
+        .filter((el) => selectedIds.includes(el.id) && !el.locked)
+        .map((el) => el.id),
+    );
+    if (movableIds.size === 0) return;
+    pushHistorySnapshot();
+    setElements((prev) =>
+      prev.map((el) =>
+        movableIds.has(el.id)
+          ? alignElementInPrintArea(el, printAreaBounds, alignment)
+          : el,
+      ),
+    );
+  }
+
+  function handleSelectLayer(id: string, additive: boolean) {
+    if (additive) {
+      setSelectedIds((prev) =>
+        prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+      );
+      return;
+    }
+    setSelectedIds([id]);
+    setRightTab("properties");
+  }
+
+  // Global keyboard shortcuts (Undo/Redo, Duplicate, Delete, Arrow nudge, Escape)
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const isEditingField =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (e.key === "Escape") {
+        if (showPreview) {
+          setShowPreview(false);
+          return;
+        }
+        if (!isEditingField && selectedIds.length > 0) {
+          setSelectedIds([]);
+        }
+        return;
+      }
+
+      if (isEditingField) return;
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === "d") {
+        if (selectedIds.length > 0 && mode === "designer" && !showPreview) {
+          e.preventDefault();
+          handleDuplicateIds(selectedIds);
+        }
+        return;
+      }
+
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (selectedIds.length > 0 && mode === "designer" && !showPreview) {
+          e.preventDefault();
+          handleDeleteIds(selectedIds);
+        }
+        return;
+      }
+
+      if (
+        (e.key === "ArrowUp" ||
+          e.key === "ArrowDown" ||
+          e.key === "ArrowLeft" ||
+          e.key === "ArrowRight") &&
+        selectedIds.length > 0 &&
+        mode === "designer" &&
+        !showPreview
+      ) {
+        const step = e.shiftKey ? 2 : 0.5;
+        const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+        const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+        const movable = new Set(
+          elements
+            .filter((el) => selectedIds.includes(el.id) && !el.locked)
+            .map((el) => el.id),
+        );
+        if (movable.size === 0) return;
+        e.preventDefault();
+        pushHistorySnapshot();
+        setElements((prev) =>
+          prev.map((el) =>
+            movable.has(el.id)
+              ? clampElementToPrintArea(
+                  { ...el, xMm: el.xMm + dx, yMm: el.yMm + dy },
+                  printAreaBounds,
+                )
+              : el,
+          ),
+        );
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    showPreview,
+    selectedIds,
+    mode,
+    elements,
+    printAreaBounds,
+    handleUndo,
+    handleRedo,
+    handleDuplicateIds,
+    handleDeleteIds,
+    pushHistorySnapshot,
+  ]);
 
   async function handleCsvUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -547,7 +1116,10 @@ export function WebToPrintDesigner({
       });
       const headers = parsed.meta.fields ?? [];
       if (headers.length === 0 || parsed.data.length === 0) {
-        toast.warning("Empty CSV", "CSV must have a header row and at least 1 data row.");
+        toast.warning(
+          "Empty CSV",
+          "CSV must have a header row and at least 1 data row.",
+        );
         return;
       }
 
@@ -576,19 +1148,21 @@ export function WebToPrintDesigner({
       setCsvRowCount(data.rowCount ?? parsed.data.length);
       setPreviewRowIndex(0);
 
-      // Auto-map matching placeholder keys
       const autoMap: Record<string, string> = {};
       for (const el of elements) {
         if (!el.placeholderKey) continue;
         const match = headers.find(
           (h) =>
             h.toLowerCase() === el.placeholderKey!.toLowerCase() ||
-            h.toLowerCase().includes("number") && el.placeholderKey!.includes("number") ||
-            h.toLowerCase().includes("name") && el.placeholderKey!.includes("name"),
+            (h.toLowerCase().includes("number") &&
+              el.placeholderKey!.includes("number")) ||
+            (h.toLowerCase().includes("name") &&
+              el.placeholderKey!.includes("name")),
         );
         if (match) autoMap[el.placeholderKey] = match;
       }
       setColumnMapping(autoMap);
+      setHasUnsavedChanges(true);
       toast.success(
         "CSV dataset loaded",
         `Loaded ${parsed.data.length} rows from ${file.name}.`,
@@ -603,9 +1177,30 @@ export function WebToPrintDesigner({
 
   function loadSampleRaceCsv() {
     const sampleRows = [
-      { bib_number: "0101", runner_name: "WAVE A · ELENA ROSTOVA", rider_number: "101", rider_name: "ELITE WOMEN · E. ROSTOVA", award_rank: "1ST PLACE", winner_name: "ELENA ROSTOVA" },
-      { bib_number: "0102", runner_name: "WAVE A · MARCUS VANCE", rider_number: "102", rider_name: "ELITE MEN · M. VANCE", award_rank: "2ND PLACE", winner_name: "MARCUS VANCE" },
-      { bib_number: "0103", runner_name: "WAVE B · JONAS LINDQVIST-BERGMAN", rider_number: "103", rider_name: "MASTERS · J. LINDQVIST-BERGMAN", award_rank: "3RD PLACE", winner_name: "JONAS LINDQVIST-BERGMAN" },
+      {
+        bib_number: "0101",
+        runner_name: "WAVE A · ELENA ROSTOVA",
+        rider_number: "101",
+        rider_name: "ELITE WOMEN · E. ROSTOVA",
+        award_rank: "1ST PLACE",
+        winner_name: "ELENA ROSTOVA",
+      },
+      {
+        bib_number: "0102",
+        runner_name: "WAVE A · MARCUS VANCE",
+        rider_number: "102",
+        rider_name: "ELITE MEN · M. VANCE",
+        award_rank: "2ND PLACE",
+        winner_name: "MARCUS VANCE",
+      },
+      {
+        bib_number: "0103",
+        runner_name: "WAVE B · JONAS LINDQVIST-BERGMAN",
+        rider_number: "103",
+        rider_name: "MASTERS · J. LINDQVIST-BERGMAN",
+        award_rank: "3RD PLACE",
+        winner_name: "JONAS LINDQVIST-BERGMAN",
+      },
     ];
     const headers = Object.keys(sampleRows[0]);
     setCsvFileName("sample-race-entries.csv");
@@ -621,6 +1216,7 @@ export function WebToPrintDesigner({
       }
     }
     setColumnMapping(autoMap);
+    setHasUnsavedChanges(true);
     toast.success(
       "Sample CSV loaded",
       "Loaded 3-row race dataset with shrink-to-fit stress test.",
@@ -684,14 +1280,9 @@ export function WebToPrintDesigner({
   const activeVariableRow =
     csvRows.length > 0 ? csvRows[previewRowIndex % csvRows.length] : undefined;
 
-  // The rendered proof SVG is only displayed in the proof view when no server proof
-  // exists yet. Skip rendering it otherwise: `designDocument` changes on every
-  // pointer move while dragging, and re-rendering the whole SVG there is wasted work.
-  const latestProofSvg = proofs[0]?.previewSvg ?? null;
-  const needsLiveProofSvg = (showProofOverlay || activeTab === "proof") && !latestProofSvg;
-  const liveProofSvg = useMemo(
+  const previewSvgMarkup = useMemo(
     () =>
-      needsLiveProofSvg
+      showPreview
         ? renderDesignToSvg(designDocument, {
             includeBleed: false,
             showPrintGuides: false,
@@ -699,71 +1290,77 @@ export function WebToPrintDesigner({
             columnMapping,
           })
         : "",
-    [needsLiveProofSvg, designDocument, activeVariableRow, columnMapping],
+    [showPreview, designDocument, activeVariableRow, columnMapping],
   );
 
-  function handleCanvasPointerMove(e: React.PointerEvent<SVGSVGElement>) {
-    const drag = dragStateRef.current;
-    const svg = canvasSvgRef.current;
-    if (!drag || !svg) return;
-    const rect = svg.getBoundingClientRect();
-    const mmPerPxX = widthMm / Math.max(1, rect.width);
-    const mmPerPxY = heightMm / Math.max(1, rect.height);
-    const dxMm = (e.clientX - drag.startClientX) * mmPerPxX;
-    const dyMm = (e.clientY - drag.startClientY) * mmPerPxY;
-    updateElement(drag.id, {
-      xMm: drag.startXMm + dxMm,
-      yMm: drag.startYMm + dyMm,
+  async function saveCurrentDesign(): Promise<string | null> {
+    const saveRes = await fetch("/api/designs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        designId: savedDesignId,
+        productId: bundle.product.id,
+        templateId: bundle.templates[0]?.id,
+        title: designTitle,
+        configurationSnapshot: {
+          productSlug: bundle.product.slug,
+          productName: bundle.product.name,
+          divisionName: bundle.division?.name ?? "",
+          materialCode: material?.code ?? "std",
+          materialName: material?.name ?? "Standard",
+          widthMm,
+          heightMm,
+          orientation,
+          quantity,
+          totalIncVat: priceBreakdown.totalIncVat,
+        },
+        designState: designDocument,
+      }),
     });
+    const saveData = (await saveRes.json()) as {
+      design?: { id: string };
+      error?: string;
+    };
+    if (saveRes.status === 401) {
+      redirectToAuthWithDraft();
+      return null;
+    }
+    if (!saveRes.ok || !saveData.design) {
+      toast.error(
+        "Could not save design",
+        saveData.error ?? "Please sign in to save designs and generate proofs.",
+      );
+      return null;
+    }
+    setSavedDesignId(saveData.design.id);
+    setHasUnsavedChanges(false);
+    return saveData.design.id;
+  }
+
+  async function handleSaveDesignOnly() {
+    setBusyAction("Saving design...");
+    try {
+      const id = await saveCurrentDesign();
+      if (id) {
+        toast.success("Design saved", `"${designTitle}" saved to your account.`);
+      }
+    } catch {
+      toast.error("Network error", "Could not save design right now.");
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   async function saveDesignAndGenerateProof() {
     setBusyAction("Saving design & generating proof...");
     try {
-      const saveRes = await fetch("/api/designs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          productId: bundle.product.id,
-          templateId: bundle.templates[0]?.id,
-          title: designTitle,
-          configurationSnapshot: {
-            productSlug: bundle.product.slug,
-            productName: bundle.product.name,
-            divisionName: bundle.division?.name ?? "",
-            materialCode: material?.code ?? "std",
-            materialName: material?.name ?? "Standard",
-            widthMm,
-            heightMm,
-            orientation,
-            quantity,
-            totalIncVat: priceBreakdown.totalIncVat,
-          },
-          designState: designDocument,
-        }),
-      });
-      const saveData = (await saveRes.json()) as {
-        design?: { id: string };
-        error?: string;
-      };
-      if (saveRes.status === 401) {
-        redirectToAuthWithDraft();
-        return;
-      }
-      if (!saveRes.ok || !saveData.design) {
-        toast.error(
-          "Could not save design",
-          saveData.error ?? "Please sign in to save designs and generate proofs.",
-        );
-        return;
-      }
-
-      setSavedDesignId(saveData.design.id);
+      const id = await saveCurrentDesign();
+      if (!id) return;
 
       const proofRes = await fetch("/api/proofs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ savedDesignId: saveData.design.id }),
+        body: JSON.stringify({ savedDesignId: id }),
       });
       if (proofRes.status === 401) {
         redirectToAuthWithDraft();
@@ -797,64 +1394,13 @@ export function WebToPrintDesigner({
         },
         ...prev,
       ]);
-      setActiveTab("proof");
+      setRightTab("proofs");
       toast.success(
         `Proof ${proofData.proof.version_label} generated`,
         "Review and approve your proof to unlock checkout and print files.",
       );
     } catch {
-      toast.error("Network error", "Could not save design right now.");
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function generateNextProofVersion() {
-    if (!savedDesignId) {
-      await saveDesignAndGenerateProof();
-      return;
-    }
-    setBusyAction("Generating next proof...");
-    try {
-      const proofRes = await fetch("/api/proofs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ savedDesignId }),
-      });
-      if (proofRes.status === 401) {
-        redirectToAuthWithDraft();
-        return;
-      }
-      const proofData = (await proofRes.json()) as {
-        proof?: {
-          id: string;
-          version_number: number;
-          version_label: string;
-          status: ProofState["status"];
-          preview_svg: string;
-        };
-        error?: string;
-      };
-      if (!proofRes.ok || !proofData.proof) {
-        toast.error(
-          "Proof generation failed",
-          proofData.error ?? "Could not create next proof.",
-        );
-        return;
-      }
-      setProofs((prev) => [
-        {
-          id: proofData.proof!.id,
-          versionNumber: proofData.proof!.version_number,
-          versionLabel: proofData.proof!.version_label,
-          status: proofData.proof!.status,
-          previewSvg: proofData.proof!.preview_svg,
-        },
-        ...prev,
-      ]);
-      toast.success(`Generated Proof ${proofData.proof.version_label}`);
-    } catch {
-      toast.error("Network error", "Could not generate next proof version.");
+      toast.error("Network error", "Could not generate proof right now.");
     } finally {
       setBusyAction(null);
     }
@@ -922,792 +1468,175 @@ export function WebToPrintDesigner({
     }
   }
 
-  const latestProof = proofs[0] ?? null;
-  const approvedProof = proofs.find((p) => p.status === "approved") ?? null;
+  const selectedElements = useMemo(
+    () => elements.filter((el) => selectedIds.includes(el.id)),
+    [elements, selectedIds],
+  );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-        <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
-          <select
-            aria-label="Select product"
-            value={bundle.product.slug}
-            onChange={(e) => switchProduct(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15 sm:w-auto"
-          >
-            {bundles.map((b) => (
-              <option key={b.product.id} value={b.product.slug}>
-                {b.division?.name} — {b.product.name}
-              </option>
-            ))}
-          </select>
+      <DesignerToolbar
+        bundles={bundles}
+        selectedSlug={bundle.product.slug}
+        onSwitchProduct={switchProduct}
+        designTitle={designTitle}
+        onTitleChange={(title) => {
+          setDesignTitle(title);
+          setHasUnsavedChanges(true);
+        }}
+        widthMm={widthMm}
+        heightMm={heightMm}
+        bleedMm={schema.defaultBleedMm}
+        targetDpi={schema.targetDpi}
+        canUndo={pastSnapshots.length > 0}
+        canRedo={futureSnapshots.length > 0}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        showPreview={showPreview}
+        onTogglePreview={() => setShowPreview((prev) => !prev)}
+        onSaveDesign={() => void handleSaveDesignOnly()}
+        onGenerateProof={() => void saveDesignAndGenerateProof()}
+        busyAction={busyAction}
+        savedDesignId={savedDesignId}
+        hasUnsavedChanges={hasUnsavedChanges}
+      />
 
-          <input
-            type="text"
-            value={designTitle}
-            onChange={(e) => setDesignTitle(e.target.value)}
-            aria-label="Design title"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15 sm:w-56"
-          />
+      {/* Main 3-Pane Responsive Editor Workspace */}
+      <div className="grid gap-3 lg:grid-cols-[auto_minmax(0,1fr)_320px] xl:grid-cols-[auto_minmax(0,1fr)_340px]">
+        {/* Left Sidebar */}
+        <DesignerLeftSidebar
+          activeSection={leftSection}
+          onChangeSection={setLeftSection}
+          elements={elements}
+          selectedIds={selectedIds}
+          templates={bundle.templates}
+          supportsCsv={schema.supportsCsvVariableData}
+          backgroundColorHex={backgroundColorHex}
+          onChangeBackground={changeBackground}
+          onAddTextPreset={(preset) => addTextElement(preset)}
+          onAddShapePreset={(shapeType) => addShapeElement(shapeType)}
+          onApplyTemplate={handleApplyTemplate}
+          uploadedLogos={uploadedLogos}
+          onPlaceLogo={(dataUrl, storagePath, fileName, aspectRatio) =>
+            placeLogoElement(dataUrl, storagePath, fileName, undefined, aspectRatio)
+          }
+          onLogoUpload={(e) => void handleLogoUpload(e)}
+          onLogoFileDrop={(file) => void uploadLogoFile(file)}
+          onFinishedArtworkUpload={(e) => void handleFinishedArtworkUpload(e)}
+          uploadedArtwork={uploadedArtwork}
+          onSwitchToDesignerMode={() => setMode("designer")}
+          csvHeaders={csvHeaders}
+          csvRowCount={csvRowCount}
+          csvRowsLength={csvRows.length}
+          columnMapping={columnMapping}
+          onChangeColumnMapping={(key, col) => {
+            setColumnMapping((prev) => ({ ...prev, [key]: col }));
+            setHasUnsavedChanges(true);
+          }}
+          onCsvUpload={(e) => void handleCsvUpload(e)}
+          onLoadSampleCsv={loadSampleRaceCsv}
+          busyAction={busyAction}
+          onSelectLayer={handleSelectLayer}
+          onReorderLayers={handleReorderLayers}
+          onRenameLayer={handleRenameLayer}
+          onToggleVisibility={handleToggleVisibility}
+          onToggleLock={handleToggleLock}
+          onDuplicateElement={(id) => handleDuplicateIds([id])}
+          onDeleteElement={(id) => handleDeleteIds([id])}
+        />
 
-          <div className="hidden items-center divide-x divide-slate-200 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-600 md:flex">
-            <span className="px-2.5 py-1.5 font-medium text-slate-900 tabular-nums">
-              {widthMm} × {heightMm} mm
-            </span>
-            <span className="px-2.5 py-1.5">{schema.defaultBleedMm}mm bleed</span>
-            <span className="px-2.5 py-1.5">{schema.targetDpi} DPI</span>
-          </div>
-        </div>
+        {/* Center Canvas Workspace */}
+        <DesignerCanvas
+          widthMm={widthMm}
+          heightMm={heightMm}
+          bleedMm={schema.defaultBleedMm}
+          printAreaBounds={printAreaBounds}
+          backgroundColorHex={backgroundColorHex}
+          mode={mode}
+          uploadedArtwork={uploadedArtwork}
+          elements={elements}
+          selectedIds={selectedIds}
+          onSelectIds={setSelectedIds}
+          onStartTransform={handleStartTransform}
+          onUpdateElementsTransient={handleUpdateElementsTransient}
+          onUpdateElementCommit={updateElementCommit}
+          onEndTransform={handleEndTransform}
+          onDropSidebarPayload={handleDropSidebarPayload}
+          onDropImageFile={handleDropImageFile}
+          onDuplicateSelected={() => handleDuplicateIds(selectedIds)}
+          onDeleteSelected={() => handleDeleteIds(selectedIds)}
+          onBringForward={handleBringForward}
+          onSendBackward={handleSendBackward}
+          showPreview={showPreview}
+          previewSvgMarkup={previewSvgMarkup}
+          activeVariableRow={activeVariableRow}
+          columnMapping={columnMapping}
+          csvRowIndex={previewRowIndex}
+          csvRowTotal={csvRows.length}
+          onStepCsvRow={(delta) =>
+            setPreviewRowIndex((prev) =>
+              csvRows.length > 0
+                ? (prev + delta + csvRows.length) % csvRows.length
+                : 0,
+            )
+          }
+          busyAction={busyAction}
+        />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowProofOverlay((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
-              showProofOverlay
-                ? "border-slate-900 bg-slate-900 text-white shadow-xs"
-                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            <Eye className="h-3.5 w-3.5" />
-            {showProofOverlay ? "Back to editing" : "Preview proof"}
-          </button>
-
-          <button
-            type="button"
-            onClick={saveDesignAndGenerateProof}
-            disabled={Boolean(busyAction)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-4 py-2 text-xs font-medium text-white shadow-xs transition-colors hover:bg-brand-600 disabled:opacity-50"
-          >
-            {busyAction ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Save className="h-3.5 w-3.5" />
-            )}
-            {busyAction ? busyAction : "Save & generate proof"}
-          </button>
-        </div>
-      </div>
-
-      {/* Main Workspace */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left: Interactive Constrained Canvas / Live Proof */}
-        <div className="lg:col-span-7">
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 text-xs">
-              <div className="flex items-center gap-2 text-slate-600">
-                <span className="inline-flex h-2.5 w-4 rounded-sm border border-dashed border-brand-500" aria-hidden />
-                <span>
-                  Safe print zone{" "}
-                  <span className="font-medium text-slate-900 tabular-nums">
-                    {printAreaBounds.widthMm} × {printAreaBounds.heightMm} mm
-                  </span>
-                </span>
-              </div>
-              {activeVariableRow && (
-                <div className="flex items-center gap-2">
-                  <span className="text-slate-500 tabular-nums">
-                    Row {(previewRowIndex % csvRows.length) + 1}/{csvRows.length}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewRowIndex((i) => i + 1)}
-                    className="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    Next row →
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {showProofOverlay || activeTab === "proof" ? (
-              <div className="flex min-h-[420px] items-center justify-center bg-slate-100 bg-[radial-gradient(circle,#cbd5e1_1px,transparent_1px)] [background-size:16px_16px] p-8">
-                <div
-                  className="max-h-[480px] w-full max-w-[560px] overflow-hidden rounded-sm shadow-xl shadow-slate-400/30 [&_svg]:h-auto [&_svg]:w-full"
-                  dangerouslySetInnerHTML={{
-                    __html: latestProof?.previewSvg ?? liveProofSvg,
-                  }}
-                />
-              </div>
-            ) : (
-              <div className="flex min-h-[420px] items-center justify-center bg-slate-100 bg-[radial-gradient(circle,#cbd5e1_1px,transparent_1px)] [background-size:16px_16px] p-8">
-                <svg
-                  ref={canvasSvgRef}
-                  viewBox={`0 0 ${widthMm} ${heightMm}`}
-                  onPointerMove={handleCanvasPointerMove}
-                  onPointerUp={() => {
-                    dragStateRef.current = null;
-                  }}
-                  onPointerLeave={() => {
-                    dragStateRef.current = null;
-                  }}
-                  className="max-h-[480px] w-full max-w-[560px] touch-none select-none rounded-sm shadow-xl shadow-slate-400/30"
-                  style={{ backgroundColor: backgroundColorHex }}
-                >
-                  {/* Safe Printable Zone Guide */}
-                  <rect
-                    x={printAreaBounds.xMm}
-                    y={printAreaBounds.yMm}
-                    width={printAreaBounds.widthMm}
-                    height={printAreaBounds.heightMm}
-                    fill="none"
-                    stroke="#C84B1F"
-                    strokeWidth={0.5}
-                    strokeDasharray="2 1.5"
-                  />
-
-                  {mode === "upload" && uploadedArtwork ? (
-                    <g>
-                      <rect
-                        x={printAreaBounds.xMm + 4}
-                        y={printAreaBounds.yMm + printAreaBounds.heightMm / 2 - 14}
-                        width={Math.max(10, printAreaBounds.widthMm - 8)}
-                        height={28}
-                        fill="#18181B"
-                        fillOpacity={0.07}
-                        stroke="#18181B"
-                        strokeWidth={0.6}
-                      />
-                      <text
-                        x={widthMm / 2}
-                        y={heightMm / 2}
-                        textAnchor="middle"
-                        fontSize={4.2}
-                        fontWeight="bold"
-                        fill="#18181B"
-                      >
-                        {uploadedArtwork.fileName} ({uploadedArtwork.fileFormat.toUpperCase()})
-                      </text>
-                    </g>
-                  ) : (
-                    elements.map((el) => {
-                      const isSelected = el.id === selectedElId;
-                      const cx = el.xMm + el.widthMm / 2;
-                      const cy = el.yMm + el.heightMm / 2;
-                      const transform =
-                        el.rotationDeg !== 0
-                          ? `rotate(${el.rotationDeg} ${cx} ${cy})`
-                          : undefined;
-
-                      let displayText = el.text ?? "";
-                      if (
-                        activeVariableRow &&
-                        el.placeholderKey &&
-                        columnMapping[el.placeholderKey]
-                      ) {
-                        displayText =
-                          activeVariableRow[columnMapping[el.placeholderKey]] ??
-                          displayText;
-                      }
-
-                      const fitted =
-                        el.kind === "text"
-                          ? fitTextToBox({
-                              text: displayText,
-                              boxWidthMm: el.widthMm,
-                              boxHeightMm: el.heightMm,
-                              fontFamily: el.fontFamily,
-                              minFontSizePt: el.minFontSizePt,
-                              maxFontSizePt: el.maxFontSizePt ?? el.fontSizePt,
-                              preferredFontSizePt: el.fontSizePt,
-                              shrinkToFit: el.shrinkToFit ?? true,
-                              minTrackingEm: el.minTrackingEm,
-                              maxTrackingEm: el.maxTrackingEm,
-                            })
-                          : null;
-
-                      const fontSizeMm = fitted
-                        ? fitted.fontSizePt * (25.4 / 72)
-                        : 4;
-                      const lineStepMm = fontSizeMm * 1.18;
-                      const totalH = (fitted?.lines.length ?? 1) * lineStepMm;
-                      const startY =
-                        el.yMm + (el.heightMm - totalH) / 2 + fontSizeMm * 0.85;
-
-                      const anchor =
-                        el.align === "left"
-                          ? "start"
-                          : el.align === "right"
-                            ? "end"
-                            : "middle";
-                      const anchorX =
-                        el.align === "left"
-                          ? el.xMm + 1
-                          : el.align === "right"
-                            ? el.xMm + el.widthMm - 1
-                            : el.xMm + el.widthMm / 2;
-
-                      return (
-                        <g
-                          key={el.id}
-                          transform={transform}
-                          className="cursor-move"
-                          onPointerDown={(e) => {
-                            e.stopPropagation();
-                            setSelectedElId(el.id);
-                            dragStateRef.current = {
-                              id: el.id,
-                              startClientX: e.clientX,
-                              startClientY: e.clientY,
-                              startXMm: el.xMm,
-                              startYMm: el.yMm,
-                            };
-                          }}
-                        >
-                          <rect
-                            x={el.xMm}
-                            y={el.yMm}
-                            width={el.widthMm}
-                            height={el.heightMm}
-                            fill="transparent"
-                            stroke={isSelected ? "#2563EB" : "rgba(24,24,27,0.18)"}
-                            strokeWidth={isSelected ? 0.7 : 0.3}
-                            strokeDasharray={isSelected ? undefined : "1 1"}
-                          />
-                          {el.kind === "logo" && el.logoDataUrl ? (
-                            <image
-                              href={el.logoDataUrl}
-                              x={el.xMm}
-                              y={el.yMm}
-                              width={el.widthMm}
-                              height={el.heightMm}
-                              preserveAspectRatio="xMidYMid meet"
-                            />
-                          ) : (
-                            fitted && (
-                              <text
-                                fontSize={fontSizeMm}
-                                fontWeight={el.fontWeight === "bold" ? 700 : 400}
-                                fontFamily={
-                                  el.fontFamily === "mono"
-                                    ? "monospace"
-                                    : "sans-serif"
-                                }
-                                letterSpacing={`${fitted.letterSpacingEm}em`}
-                                fill={el.colorHex ?? "#18181B"}
-                                textAnchor={anchor}
-                              >
-                                {fitted.lines.map((line, idx) => (
-                                  <tspan
-                                    key={idx}
-                                    x={anchorX}
-                                    y={startY + idx * lineStepMm}
-                                  >
-                                    {line}
-                                  </tspan>
-                                ))}
-                              </text>
-                            )
-                          )}
-                        </g>
-                      );
-                    })
-                  )}
-                </svg>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right: Mode Tabs & Inspector */}
-        <div className="space-y-4 lg:col-span-5">
-          <div role="tablist" aria-label="Designer tools" className="grid grid-cols-4 gap-1 rounded-xl bg-slate-200/60 p-1">
-            {(
-              [
-                { id: "edit", label: "Canvas", icon: Layers },
-                { id: "upload", label: "Upload", icon: FileUp },
-                { id: "csv", label: "CSV data", icon: FileSpreadsheet },
-                { id: "proof", label: `Proofs${proofs.length ? ` (${proofs.length})` : ""}`, icon: ShieldCheck },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-[11px] font-medium transition-colors sm:flex-row sm:text-xs ${
-                    activeTab === tab.id
-                      ? "bg-white text-slate-900 shadow-sm"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {activeTab === "edit" && (
-            <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={addTextElement}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add text
-                  </button>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100">
-                    {busyAction === "Uploading logo..." ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <ImagePlus className="h-3.5 w-3.5" />
-                    )}
-                    {busyAction === "Uploading logo..." ? "Uploading..." : "Upload logo"}
-                    <input
-                      type="file"
-                      accept=".png,.svg,.jpg,.jpeg"
-                      disabled={Boolean(busyAction)}
-                      onChange={handleLogoUpload}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-
-                <label className="flex items-center gap-2 text-xs text-slate-600">
-                  Background
-                  <input
-                    type="color"
-                    value={backgroundColorHex}
-                    onChange={(e) => setBackgroundColorHex(e.target.value)}
-                    className="h-7 w-7 cursor-pointer rounded border border-slate-300"
-                  />
-                </label>
-              </div>
-
-              {selectedElement ? (
-                <div className="space-y-3 border-t border-slate-100 pt-4">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                      <Type className="h-3.5 w-3.5 text-brand-600" />
-                      {selectedElement.kind === "logo" ? "Logo layer" : "Text layer"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removeElement(selectedElement.id)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-red-600 hover:underline"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Remove
-                    </button>
-                  </div>
-
-                  {selectedElement.kind === "text" && (
-                    <>
-                      <input
-                        type="text"
-                        value={selectedElement.text ?? ""}
-                        onChange={(e) =>
-                          updateElement(selectedElement.id, {
-                            text: e.target.value,
-                          })
-                        }
-                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/15"
-                      />
-
-                      <div className="grid grid-cols-3 gap-2">
-                        <select
-                          value={selectedElement.fontFamily ?? "sans"}
-                          onChange={(e) =>
-                            updateElement(selectedElement.id, {
-                              fontFamily: e.target.value as CanvasElement["fontFamily"],
-                            })
-                          }
-                          className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-medium outline-none focus:border-brand-500"
-                        >
-                          <option value="display">Display</option>
-                          <option value="sans">Sans</option>
-                          <option value="mono">Mono</option>
-                        </select>
-
-                        <input
-                          type="number"
-                          min={6}
-                          max={120}
-                          value={selectedElement.fontSizePt ?? 16}
-                          onChange={(e) =>
-                            updateElement(selectedElement.id, {
-                              fontSizePt: Number(e.target.value),
-                              maxFontSizePt: Number(e.target.value),
-                            })
-                          }
-                          className="rounded-lg border border-slate-300 px-2 py-1.5 font-mono text-xs outline-none focus:border-brand-500"
-                          title="Target Font Size (pt)"
-                        />
-
-                        <input
-                          type="color"
-                          value={selectedElement.colorHex ?? "#18181B"}
-                          onChange={(e) =>
-                            updateElement(selectedElement.id, {
-                              colorHex: e.target.value,
-                            })
-                          }
-                          className="h-8 w-full cursor-pointer rounded-lg border border-slate-300"
-                        />
-                      </div>
-                    </>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <label className="block">
-                      <span className="text-slate-500">X (mm)</span>
-                      <input
-                        type="number"
-                        value={selectedElement.xMm}
-                        onChange={(e) =>
-                          updateElement(selectedElement.id, {
-                            xMm: Number(e.target.value),
-                          })
-                        }
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 outline-none focus:border-brand-500"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-slate-500">Y (mm)</span>
-                      <input
-                        type="number"
-                        value={selectedElement.yMm}
-                        onChange={(e) =>
-                          updateElement(selectedElement.id, {
-                            yMm: Number(e.target.value),
-                          })
-                        }
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 outline-none focus:border-brand-500"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-slate-500">Width (mm)</span>
-                      <input
-                        type="number"
-                        value={selectedElement.widthMm}
-                        onChange={(e) =>
-                          updateElement(selectedElement.id, {
-                            widthMm: Number(e.target.value),
-                          })
-                        }
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 outline-none focus:border-brand-500"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-slate-500">Height (mm)</span>
-                      <input
-                        type="number"
-                        value={selectedElement.heightMm}
-                        onChange={(e) =>
-                          updateElement(selectedElement.id, {
-                            heightMm: Number(e.target.value),
-                          })
-                        }
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 outline-none focus:border-brand-500"
-                      />
-                    </label>
-                  </div>
-
-                  <label className="flex items-center gap-2 text-xs text-slate-600">
-                    <RotateCw className="h-3.5 w-3.5" />
-                    Rotate ({selectedElement.rotationDeg}°)
-                    <input
-                      type="range"
-                      min={-180}
-                      max={180}
-                      value={selectedElement.rotationDeg}
-                      onChange={(e) =>
-                        updateElement(selectedElement.id, {
-                          rotationDeg: Number(e.target.value),
-                        })
-                      }
-                      className="flex-1 accent-brand-500"
-                    />
-                  </label>
-                </div>
-              ) : (
-                <p className="py-4 text-center text-xs text-slate-500">
-                  Click any element on the canvas to edit or drag within the safe
-                  printable zone.
-                </p>
-              )}
-            </div>
-          )}
-
-          {activeTab === "upload" && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-              <h3 className="text-sm font-semibold text-slate-900">
-                Upload finished artwork
-              </h3>
-              <p className="mt-1 text-xs text-slate-600">
-                Already have press-ready files? Upload directly instead of building in
-                the canvas editor.
-              </p>
-
-              <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 p-6 text-center transition hover:border-brand-500 hover:bg-brand-50/20">
-                {busyAction === "Uploading artwork..." ? (
-                  <Loader2 className="h-7 w-7 animate-spin text-brand-600" />
-                ) : (
-                  <FileUp className="h-7 w-7 text-brand-600" />
-                )}
-                <span className="mt-2 text-xs font-medium text-slate-900">
-                  {busyAction === "Uploading artwork..."
-                    ? "Validating & uploading file..."
-                    : "Choose PDF, SVG, AI, or PNG (max 25 MB)"}
-                </span>
-                <input
-                  type="file"
-                  accept=".pdf,.svg,.ai,.png"
-                  disabled={Boolean(busyAction)}
-                  onChange={handleFinishedArtworkUpload}
-                  className="hidden"
-                />
-              </label>
-
-              {uploadedArtwork && (
-                <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
-                  <p className="font-semibold">{uploadedArtwork.fileName}</p>
-                  <p className="font-mono">
-                    Format: {uploadedArtwork.fileFormat.toUpperCase()} ·{" "}
-                    {Math.round(uploadedArtwork.fileSizeBytes / 1024)} KB
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUploadedArtwork(undefined);
-                      setMode("designer");
-                    }}
-                    className="mt-2 text-xs font-medium underline"
-                  >
-                    Switch back to in-browser designer
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {activeTab === "csv" && (
-            <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Variable-data merge
-                  </h3>
-                  <p className="mt-1 text-xs text-slate-600">
-                    Server engine outputs one fitted artwork file per CSV row.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={loadSampleRaceCsv}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-50"
-                >
-                  Load sample
-                </button>
-              </div>
-
-              <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center transition hover:border-brand-500 hover:bg-brand-50/20">
-                {busyAction === "Parsing CSV..." ? (
-                  <Loader2 className="h-5 w-5 animate-spin text-brand-600" />
-                ) : (
-                  <FileSpreadsheet className="h-5 w-5 text-brand-600" />
-                )}
-                <span className="mt-1.5 text-xs font-medium text-slate-800">
-                  {busyAction === "Parsing CSV..."
-                    ? "Parsing CSV rows..."
-                    : "Upload .csv roster / numbering sheet"}
-                </span>
-                <input
-                  type="file"
-                  accept=".csv"
-                  disabled={Boolean(busyAction)}
-                  onChange={handleCsvUpload}
-                  className="hidden"
-                />
-              </label>
-
-              {csvHeaders.length > 0 && (
-                <div className="space-y-2 border-t border-slate-100 pt-3">
-                  <p className="text-xs font-semibold text-slate-700">
-                    Map CSV columns ({csvRowCount || csvRows.length} total rows):
-                  </p>
-                  {elements
-                    .filter((el) => el.placeholderKey)
-                    .map((el) => (
-                      <div
-                        key={el.id}
-                        className="flex items-center justify-between gap-2 text-xs"
-                      >
-                        <span className="font-mono text-slate-600">
-                          {el.placeholderKey}
-                        </span>
-                        <select
-                          value={columnMapping[el.placeholderKey!] ?? ""}
-                          onChange={(e) =>
-                            setColumnMapping((prev) => ({
-                              ...prev,
-                              [el.placeholderKey!]: e.target.value,
-                            }))
-                          }
-                          className="rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs outline-none focus:border-brand-500"
-                        >
-                          <option value="">(Static text)</option>
-                          {csvHeaders.map((h) => (
-                            <option key={h} value={h}>
-                              {h}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {activeTab === "proof" && (
-            <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-900">
-                  Proof versions
-                </h3>
-                <button
-                  type="button"
-                  onClick={generateNextProofVersion}
-                  disabled={Boolean(busyAction)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50"
-                >
-                  {busyAction === "Generating next proof..." && (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  )}
-                  + New version
-                </button>
-              </div>
-
-              {proofs.length === 0 ? (
-                <p className="text-xs leading-relaxed text-slate-600">
-                  Click <strong>Save &amp; Generate Proof</strong> above to create Proof{" "}
-                  <span className="font-mono">v1</span>. Print-ready production files
-                  remain locked until a proof version is approved.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {proofs.map((proof) => (
-                    <div
-                      key={proof.id}
-                      className="rounded-lg border border-slate-200 bg-slate-50 p-3.5"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-semibold text-slate-900">
-                          Version {proof.versionLabel}
-                        </span>
-                        <ProofStatusBadge status={proof.status} />
-                      </div>
-
-                      {proof.revisionNotes && (
-                        <p className="mt-2 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
-                          Note: {proof.revisionNotes}
-                        </p>
-                      )}
-
-                      {proof.status === "pending_review" && (
-                        <div className="mt-3 space-y-2">
-                          <div className="flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setConfirmProofAction({
-                                  proof,
-                                  action: "approve",
-                                })
-                              }
-                              disabled={Boolean(busyAction)}
-                              className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-medium text-white shadow-xs transition-colors hover:bg-emerald-800 disabled:opacity-50"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Approve {proof.versionLabel}
-                            </button>
-                          </div>
-                          <div className="flex flex-col gap-2 sm:flex-row">
-                            <input
-                              type="text"
-                              value={revisionNoteInput}
-                              onChange={(e) => setRevisionNoteInput(e.target.value)}
-                              placeholder="Revision notes (if requesting changes)..."
-                              className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-brand-500"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setModalRevisionNote(revisionNoteInput);
-                                setConfirmProofAction({
-                                  proof,
-                                  action: "request_changes",
-                                });
-                              }}
-                              disabled={Boolean(busyAction)}
-                              className="inline-flex items-center justify-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-50"
-                            >
-                              <MessageSquareWarning className="h-3.5 w-3.5" />
-                              Revise
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Checkout Gate Card */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-            <div className="flex items-end justify-between">
-              <div>
-                <p className="text-xs font-medium text-slate-500">Order total</p>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  {quantity.toLocaleString("en-GB")} units · inc. VAT
-                </p>
-              </div>
-              <span className="text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">
-                {formatCurrency(priceBreakdown.totalIncVat)}
-              </span>
-            </div>
-            <p
-              className={`mt-3 flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs ${
-                approvedProof ? "bg-emerald-50 text-emerald-800" : "bg-slate-50 text-slate-600"
-              }`}
-            >
-              {approvedProof
-                ? `Proof ${approvedProof.versionLabel} approved — ready for checkout.`
-                : "Approve a proof version to unlock checkout and print files."}
-            </p>
-            {approvedProof && savedDesignId ? (
-              <Link
-                href={`/checkout?designId=${savedDesignId}&proofId=${approvedProof.id}&qty=${quantity}&mat=${encodeURIComponent(
-                  material?.code ?? "std",
-                )}&w=${widthMm}&h=${heightMm}`}
-                className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-brand-600"
-              >
-                Proceed to checkout
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            ) : (
-              <button
-                type="button"
-                disabled
-                className="mt-4 flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-medium text-slate-400"
-              >
-                <Lock className="h-3.5 w-3.5" />
-                Approve a proof to unlock checkout
-              </button>
-            )}
-          </div>
-        </div>
+        {/* Right Properties & Proofs Inspector */}
+        <DesignerPropertiesPanel
+          rightTab={rightTab}
+          onChangeRightTab={setRightTab}
+          selectedElements={selectedElements}
+          printAreaBounds={printAreaBounds}
+          onUpdateElement={updateElementCommit}
+          onAlignSelected={handleAlignSelected}
+          onDuplicateSelected={() => handleDuplicateIds(selectedIds)}
+          onDeleteSelected={() => handleDeleteIds(selectedIds)}
+          onToggleLock={handleToggleLock}
+          onToggleVisibility={handleToggleVisibility}
+          selectedLayerIndex={
+            selectedElements.length === 1
+              ? elements.findIndex((el) => el.id === selectedElements[0].id)
+              : -1
+          }
+          totalLayers={elements.length}
+          onBringToFront={handleBringToFront}
+          onSendToBack={handleSendToBack}
+          onBringForward={handleBringForward}
+          onSendBackward={handleSendBackward}
+          schema={schema}
+          materials={bundle.materials}
+          materialCode={materialCode}
+          onChangeMaterial={(code) => {
+            setMaterialCode(code);
+            setHasUnsavedChanges(true);
+          }}
+          widthMm={widthMm}
+          heightMm={heightMm}
+          orientation={orientation}
+          quantity={quantity}
+          onChangeQuantity={(qty) => {
+            setQuantity(qty);
+            setHasUnsavedChanges(true);
+          }}
+          onChangeDimensions={handleDimensionsChange}
+          priceBreakdown={priceBreakdown}
+          proofs={proofs}
+          revisionNoteInput={revisionNoteInput}
+          onChangeRevisionNoteInput={setRevisionNoteInput}
+          onGenerateNextProof={() => void saveDesignAndGenerateProof()}
+          onOpenConfirmApprove={(proof) =>
+            setConfirmProofAction({ proof, action: "approve" })
+          }
+          onOpenConfirmRevise={(proof) => {
+            setModalRevisionNote(revisionNoteInput);
+            setConfirmProofAction({ proof, action: "request_changes" });
+          }}
+          savedDesignId={savedDesignId}
+          busyAction={busyAction}
+        />
       </div>
 
       {/* Proof Approval / Revision Confirmation Modal */}

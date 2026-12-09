@@ -90,7 +90,8 @@ export function CheckoutView({
         }),
       });
       const data = (await res.json()) as {
-        checkoutUrl?: string;
+        mode?: "stripe" | "sandbox_test";
+        checkoutUrl?: string | null;
         orderNumber?: string;
         error?: string;
       };
@@ -107,11 +108,20 @@ export function CheckoutView({
         return;
       }
 
+      if (data.mode === "stripe") {
+        const msg = "Stripe Checkout URL missing. No payment was initiated.";
+        setErrorMsg(msg);
+        toast.error("Checkout incomplete", msg);
+        return;
+      }
+
       toast.success(
         "Order placed",
-        `Order ${data.orderNumber ?? ""} is confirmed and queued for production.`,
+        `Order ${data.orderNumber ?? ""} captured in sandbox evaluation mode.`,
       );
-      router.push(`/dashboard/orders?order=${data.orderNumber ?? ""}&paid=1`);
+      router.push(
+        `/dashboard/orders?order=${encodeURIComponent(data.orderNumber ?? "")}`,
+      );
       router.refresh();
     } catch {
       setErrorMsg("Network error submitting order.");

@@ -50,19 +50,67 @@ export function renderDesignToSvg(
   const isUploadMode = doc.mode === "upload" && Boolean(doc.uploadedArtwork);
 
   const elementsMarkup = (isUploadMode ? [] : doc.elements)
+    .filter((rawEl) => rawEl.visible !== false)
     .map((rawEl) => {
       const el = clampElementToPrintArea(rawEl, doc.printAreaBounds);
       const offsetX = el.xMm + bleed;
       const offsetY = el.yMm + bleed;
       const cx = offsetX + el.widthMm / 2;
       const cy = offsetY + el.heightMm / 2;
-      const transform =
-        el.rotationDeg !== 0
-          ? ` transform="rotate(${el.rotationDeg} ${cx.toFixed(2)} ${cy.toFixed(2)})"`
-          : "";
+      const opacity =
+        typeof el.opacity === "number"
+          ? Math.max(0, Math.min(1, el.opacity))
+          : 1;
+      const attrs: string[] = [];
+      if (el.rotationDeg !== 0) {
+        attrs.push(`transform="rotate(${el.rotationDeg} ${cx.toFixed(2)} ${cy.toFixed(2)})"`);
+      }
+      if (opacity < 0.999) {
+        attrs.push(`opacity="${opacity.toFixed(2)}"`);
+      }
+      const groupAttrs = attrs.length > 0 ? ` ${attrs.join(" ")}` : "";
 
-      if (el.kind === "logo" && isSafeImageDataUrl(el.logoDataUrl)) {
-        return `<g${transform}><image href="${escapeXml(
+      if (el.kind === "shape") {
+        const fill = escapeXml(el.fillColorHex ?? "#F1F5F9");
+        const stroke = escapeXml(el.strokeColorHex ?? "#0F172A");
+        const strokeWidth = Math.max(0.1, Math.min(10, el.strokeWidthMm ?? 0.6));
+
+        if (el.shapeType === "line") {
+          const midY = offsetY + el.heightMm / 2;
+          return `<g${groupAttrs}><line x1="${offsetX.toFixed(2)}" y1="${midY.toFixed(
+            2,
+          )}" x2="${(offsetX + el.widthMm).toFixed(2)}" y2="${midY.toFixed(
+            2,
+          )}" stroke="${stroke}" stroke-width="${strokeWidth.toFixed(
+            2,
+          )}" stroke-linecap="round" /></g>`;
+        }
+
+        if (el.shapeType === "circle") {
+          return `<g${groupAttrs}><ellipse cx="${cx.toFixed(2)}" cy="${cy.toFixed(
+            2,
+          )}" rx="${(el.widthMm / 2).toFixed(2)}" ry="${(el.heightMm / 2).toFixed(
+            2,
+          )}" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth.toFixed(
+            2,
+          )}" /></g>`;
+        }
+
+        const rx = Math.max(0, Math.min(el.widthMm / 2, el.heightMm / 2, el.cornerRadiusMm ?? 0));
+        return `<g${groupAttrs}><rect x="${offsetX.toFixed(2)}" y="${offsetY.toFixed(
+          2,
+        )}" width="${el.widthMm.toFixed(2)}" height="${el.heightMm.toFixed(
+          2,
+        )}"${rx > 0 ? ` rx="${rx.toFixed(2)}"` : ""} fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth.toFixed(
+          2,
+        )}" /></g>`;
+      }
+
+      if (el.kind === "logo") {
+        if (!isSafeImageDataUrl(el.logoDataUrl)) {
+          return "";
+        }
+        return `<g${groupAttrs}><image href="${escapeXml(
           el.logoDataUrl,
         )}" x="${offsetX.toFixed(2)}" y="${offsetY.toFixed(2)}" width="${el.widthMm.toFixed(
           2,
@@ -124,7 +172,7 @@ export function renderDesignToSvg(
         })
         .join("");
 
-      return `<g${transform}><text font-family="${resolveSvgFontFamily(
+      return `<g${groupAttrs}><text font-family="${resolveSvgFontFamily(
         el.fontFamily,
       )}" font-size="${fontSizeMm.toFixed(2)}" font-weight="${
         el.fontWeight === "bold" ? "700" : "400"

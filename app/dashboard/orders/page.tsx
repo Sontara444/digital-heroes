@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Plus } from "lucide-react";
 import { requireCustomerUser } from "@/lib/auth/session";
 import { getCustomerOrders } from "@/lib/services/customer-portal";
+import { verifyStripeCheckoutReturn } from "@/lib/services/stripe-webhook";
 import { PageHeader } from "@/components/ui/Panel";
 import { buttonClasses } from "@/components/ui/Button";
 import { CustomerOrdersTable } from "@/components/dashboard/CustomerOrdersTable";
@@ -13,14 +14,29 @@ export default async function CustomerOrdersPage(props: PageProps<"/dashboard/or
     requireCustomerUser(),
     props.searchParams,
   ]);
-  const orders = await getCustomerOrders(userId);
+
   const order = typeof searchParams.order === "string" ? searchParams.order : undefined;
+  const sessionId =
+    typeof searchParams.session_id === "string" ? searchParams.session_id : undefined;
+
+  if (sessionId && sessionId.startsWith("cs_")) {
+    await verifyStripeCheckoutReturn({
+      sessionId,
+      userId,
+      orderNumber: order,
+      stripeKey: process.env.STRIPE_SECRET_KEY,
+    });
+  }
+
+  const orders = await getCustomerOrders(userId);
+  const returnedFromCheckout =
+    typeof searchParams.session_id === "string" || searchParams.paid === "1";
 
   return (
     <>
       <PageHeader
         title="Orders"
-        description="Every order you've placed, with invoices and one-click reorder from your approved proofs."
+        description="Every order you've placed, with verified payment status, VAT receipts and one-click reorder."
         actions={
           <Link href="/configure" className={buttonClasses("primary", "md")}>
             <Plus className="h-4 w-4" />
@@ -31,7 +47,7 @@ export default async function CustomerOrdersPage(props: PageProps<"/dashboard/or
       <CustomerOrdersTable
         orders={orders}
         highlightedOrderNumber={order}
-        justPaid={searchParams.paid === "1"}
+        returnedFromCheckout={returnedFromCheckout}
         paymentCancelled={searchParams.cancelled === "1"}
       />
     </>
